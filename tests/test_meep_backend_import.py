@@ -1,4 +1,3 @@
-# tests/test_meep_backend_import.py
 import importlib.util
 
 import pytest

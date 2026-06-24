@@ -1,4 +1,3 @@
-# tests/test_monitor.py
 import pytest
 
 from maxwell_fdtd.config import LensConfig, MonitorConfig, SimulationConfig

@@ -1,4 +1,3 @@
-# tests/test_lens.py
 import numpy as np
 
 from maxwell_fdtd.config import LensConfig

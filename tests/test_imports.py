@@ -1,4 +1,3 @@
-# tests/test_imports.py
 def test_package_imports():
     import maxwell_fdtd
 

@@ -1,4 +1,3 @@
-# src/maxwell_fdtd/monitor.py
 from __future__ import annotations
 
 from dataclasses import dataclass

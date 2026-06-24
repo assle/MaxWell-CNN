@@ -1,4 +1,3 @@
-# tests/test_plot.py
 from pathlib import Path
 
 import numpy as np

@@ -1,4 +1,3 @@
-# tests/test_hdf5_schema.py
 from pathlib import Path
 
 import h5py

@@ -1,4 +1,3 @@
-# src/maxwell_fdtd/meep_backend.py
 """Meep FDTD backend for the 2D biconvex lens.
 
 All ``import meep`` calls are deferred into the function bodies so this module
