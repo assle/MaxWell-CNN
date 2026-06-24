@@ -1,0 +1,14 @@
+# envs/fdtd.yml
+name: maxwell-fdtd
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pymeep
+  - numpy
+  - h5py
+  - matplotlib
+  - pyyaml
+  - scipy
+  - tqdm
+  - pytest
