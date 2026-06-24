@@ -1,0 +1,14 @@
+.venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+data/
+artifacts/
+*.h5
+*.pt
+*.pth
+
+# macOS Finder metadata
+.DS_Store
+**/.DS_Store
