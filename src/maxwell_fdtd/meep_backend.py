@@ -11,7 +11,7 @@ import numpy as np
 
 from maxwell_fdtd.config import FDTDConfig
 from maxwell_fdtd.lens import biconvex_mask
-from maxwell_fdtd.monitor import Box, resolve_monitor_region
+from maxwell_fdtd.monitor import resolve_monitor_region
 
 
 def build_simulation(config: FDTDConfig):

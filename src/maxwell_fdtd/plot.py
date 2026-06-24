@@ -5,7 +5,7 @@ from pathlib import Path
 import h5py
 import matplotlib
 
-matplotlib.use("Agg")
+matplotlib.use("Agg", force=True)
 import matplotlib.pyplot as plt
 
 
