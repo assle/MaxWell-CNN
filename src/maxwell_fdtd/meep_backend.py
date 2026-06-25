@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from maxwell_fdtd.config import FDTDConfig
+from maxwell_fdtd.config import FDTDConfig, resolved_source_position_x_um
 from maxwell_fdtd.lens import biconvex_mask
 from maxwell_fdtd.monitor import resolve_monitor_region
 
@@ -72,12 +72,12 @@ def build_simulation(config: FDTDConfig):
     frequency = 1.0 / config.source.wavelength_um
     theta = np.deg2rad(config.source.incident_angle_deg)
     k_point = mp.Vector3(np.cos(theta), np.sin(theta), 0)
-    source_center_x = -sim_cfg.domain_size_x_um / 2 + sim_cfg.pml_thickness_um + 0.5
+    source_center_x = resolved_source_position_x_um(config)
     sources = [
         mp.Source(
             src=mp.ContinuousSource(frequency=frequency),
             component=mp.Ez,
-            center=mp.Vector3(source_center_x, 0, 0),
+            center=mp.Vector3(source_center_x, config.source.source_position_y_um, 0),
             size=mp.Vector3(0, sim_cfg.domain_size_y_um - 2 * sim_cfg.pml_thickness_um, 0),
             amplitude=config.source.amplitude,
         )

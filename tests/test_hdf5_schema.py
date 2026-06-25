@@ -13,8 +13,19 @@ def test_write_hdf5_case_uses_confirmed_schema(tmp_path: Path):
     metadata = {
         "wavelength_um": 1.55,
         "incident_angle_deg": 0.0,
-        "lens_params": {"aperture_um": 4.0},
-        "simulation_params": {"resolution": 20},
+        "lens_params": {
+            "lens_type": "symmetric_biconvex",
+            "aperture_um": 4.0,
+            "center_thickness_um": 1.2,
+        },
+        "simulation_params": {
+            "domain_size_x_um": 12.0,
+            "resolution": 20,
+            "monitor_type": "full_domain",
+        },
+        "material_params": {"epsilon_air": 1.0, "epsilon_lens": 2.25},
+        "simulation_dim": "2D",
+        "polarization": "TMz",
     }
 
     write_hdf5_case(out, epsilon=epsilon, fields=fields, metadata=metadata)
@@ -27,3 +38,13 @@ def test_write_hdf5_case_uses_confirmed_schema(tmp_path: Path):
         assert h5.attrs["field_component_order"] == ",".join(FIELD_COMPONENT_ORDER)
         assert h5.attrs["coordinate_unit"] == "um"
         assert h5.attrs["backend"] == "meep"
+        assert h5.attrs["simulation_dim"] == "2D"
+        assert h5.attrs["polarization"] == "TMz"
+        assert "lens_params_json" not in h5.attrs
+        assert "simulation_params_json" not in h5.attrs
+        assert h5["lens_params/aperture_um"].shape == (1,)
+        assert h5["lens_params/aperture_um"][0] == np.float32(4.0)
+        assert h5["lens_params/lens_type"].asstr()[0] == "symmetric_biconvex"
+        assert h5["simulation_params/resolution"][0] == np.int32(20)
+        assert h5["simulation_params/monitor_type"].asstr()[0] == "full_domain"
+        assert h5["material_params/epsilon_lens"][0] == np.float32(2.25)
