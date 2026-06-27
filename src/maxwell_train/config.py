@@ -1,0 +1,213 @@
+"""Training config schema for the first-version surrogate workflow.
+
+Defines the YAML-loaded configuration that one training run consumes: dataset
+path, parameter-held-out split, declared input channels, U-Net model settings,
+optimizer settings, supervised + physics loss weights, and output paths.
+
+Training code lives behind a separate module boundary from FDTD generation
+(ADR-0005); this module must not import the Meep backend. It only depends on
+PyYAML and the standard library.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+# First-version input channel vocabulary (Confirmed Design in the training plan).
+SUPPORTED_INPUT_CHANNELS = {
+    "epsilon",
+    "wavelength",
+    "sin_incident_angle",
+    "cos_incident_angle",
+    "incident_ez_real",
+    "incident_ez_imag",
+}
+
+# First-version model vocabulary. FNO/transformer/paper architectures are a
+# non-goal for the first training milestone.
+SUPPORTED_MODEL_NAMES = {"unet"}
+
+# First-version split strategy vocabulary.
+SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out"}
+
+
+@dataclass(frozen=True)
+class DatasetConfig:
+    path: str
+
+
+@dataclass(frozen=True)
+class SplitConfig:
+    strategy: str
+    test_incident_angle_min_deg: float
+    validation_fraction: float
+    seed: int
+
+
+@dataclass(frozen=True)
+class InputsConfig:
+    channels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    name: str
+    in_channels: int
+    out_channels: int
+    base_channels: int
+    depth: int
+
+
+@dataclass(frozen=True)
+class TrainingConfig:
+    batch_size: int
+    learning_rate: float
+    epochs: int
+    seed: int
+
+
+@dataclass(frozen=True)
+class LossConfig:
+    lambda_data: float
+    lambda_physics: float = 0.0
+
+
+@dataclass(frozen=True)
+class OutputsConfig:
+    checkpoint_dir: str
+    metrics_path: str
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    dataset: DatasetConfig
+    split: SplitConfig
+    inputs: InputsConfig
+    model: ModelConfig
+    training: TrainingConfig
+    loss: LossConfig
+    outputs: OutputsConfig
+
+
+def _require(mapping: dict[str, Any], key: str, context: str) -> Any:
+    if key not in mapping:
+        raise ValueError(f"missing required field {context!r}.{key}")
+    return mapping[key]
+
+
+def load_train_config(path: str | Path) -> TrainConfig:
+    with Path(path).open("r", encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+
+    if not isinstance(raw, dict):
+        raise ValueError("training config must be a mapping")
+
+    dataset_raw = _require(raw, "dataset", "dataset")
+    dataset = DatasetConfig(path=_require(dataset_raw, "path", "dataset"))
+
+    split_raw = _require(raw, "split", "split")
+    split = SplitConfig(
+        strategy=_require(split_raw, "strategy", "split"),
+        test_incident_angle_min_deg=float(_require(split_raw, "test_incident_angle_min_deg", "split")),
+        validation_fraction=float(_require(split_raw, "validation_fraction", "split")),
+        seed=int(_require(split_raw, "seed", "split")),
+    )
+
+    inputs_raw = _require(raw, "inputs", "inputs")
+    channels = tuple(_require(inputs_raw, "channels", "inputs"))
+
+    model_raw = _require(raw, "model", "model")
+    model = ModelConfig(
+        name=_require(model_raw, "name", "model"),
+        in_channels=int(_require(model_raw, "in_channels", "model")),
+        out_channels=int(_require(model_raw, "out_channels", "model")),
+        base_channels=int(_require(model_raw, "base_channels", "model")),
+        depth=int(_require(model_raw, "depth", "model")),
+    )
+
+    training_raw = _require(raw, "training", "training")
+    training = TrainingConfig(
+        batch_size=int(_require(training_raw, "batch_size", "training")),
+        learning_rate=float(_require(training_raw, "learning_rate", "training")),
+        epochs=int(_require(training_raw, "epochs", "training")),
+        seed=int(_require(training_raw, "seed", "training")),
+    )
+
+    loss_raw = _require(raw, "loss", "loss")
+    loss = LossConfig(
+        lambda_data=float(_require(loss_raw, "lambda_data", "loss")),
+        lambda_physics=float(loss_raw.get("lambda_physics", 0.0)),
+    )
+
+    outputs_raw = _require(raw, "outputs", "outputs")
+    outputs = OutputsConfig(
+        checkpoint_dir=_require(outputs_raw, "checkpoint_dir", "outputs"),
+        metrics_path=_require(outputs_raw, "metrics_path", "outputs"),
+    )
+
+    config = TrainConfig(
+        dataset=dataset,
+        split=split,
+        inputs=InputsConfig(channels=channels),
+        model=model,
+        training=training,
+        loss=loss,
+        outputs=outputs,
+    )
+    validate_train_config(config)
+    return config
+
+
+def validate_train_config(config: TrainConfig) -> None:
+    unsupported_channels = set(config.inputs.channels) - SUPPORTED_INPUT_CHANNELS
+    if unsupported_channels:
+        raise ValueError(f"unsupported input channel(s): {sorted(unsupported_channels)}")
+
+    if config.model.name not in SUPPORTED_MODEL_NAMES:
+        raise ValueError(
+            f"unsupported model name {config.model.name!r}; supported: {sorted(SUPPORTED_MODEL_NAMES)}"
+        )
+
+    if config.split.strategy not in SUPPORTED_SPLIT_STRATEGIES:
+        raise ValueError(
+            f"unsupported split strategy {config.split.strategy!r}; "
+            f"supported: {sorted(SUPPORTED_SPLIT_STRATEGIES)}"
+        )
+
+    if config.loss.lambda_data < 0:
+        raise ValueError("lambda_data must be non-negative")
+    if config.loss.lambda_physics < 0:
+        raise ValueError("lambda_physics must be non-negative")
+
+    if not (0.0 <= config.split.validation_fraction < 1.0):
+        raise ValueError(
+            "validation_fraction must be in [0.0, 1.0); "
+            f"got {config.split.validation_fraction}"
+        )
+
+    if config.model.in_channels != len(config.inputs.channels):
+        raise ValueError(
+            f"model.in_channels ({config.model.in_channels}) must match the number of "
+            f"declared input channels ({len(config.inputs.channels)})"
+        )
+
+    if config.model.out_channels != 6:
+        raise ValueError(
+            "model.out_channels must be 6 to match the HDF5 field channel contract "
+            "(hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag)"
+        )
+
+    if config.training.batch_size <= 0:
+        raise ValueError("training.batch_size must be positive")
+    if config.training.learning_rate <= 0:
+        raise ValueError("training.learning_rate must be positive")
+    if config.training.epochs <= 0:
+        raise ValueError("training.epochs must be positive")
+    if config.model.base_channels <= 0:
+        raise ValueError("model.base_channels must be positive")
+    if config.model.depth <= 0:
+        raise ValueError("model.depth must be positive")

@@ -3,8 +3,9 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
-from maxwell_fdtd.config import load_config, resolved_source_position_x_um
+from maxwell_fdtd.config import FDTDConfig, load_config, resolved_source_position_x_um
 from maxwell_fdtd.hdf5 import write_hdf5_case
 from maxwell_fdtd.meep_backend import run_and_extract_fields
 
@@ -16,6 +17,37 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def metadata_for_config(config: FDTDConfig, *, case_id: int | None = None) -> dict[str, Any]:
+    """Build the per-case metadata dict shared by single-case and batch writers.
+
+    Schema-wide constants stay as scalar values that the HDF5 writers promote to
+    file-level attributes; per-case scalars are grouped columnarly (ADR-0003).
+    ``case_id`` is included only for batch rows.
+    """
+    metadata: dict[str, Any] = {
+        "wavelength_um": config.source.wavelength_um,
+        "incident_angle_deg": config.source.incident_angle_deg,
+        "lens_params": asdict(config.lens),
+        "simulation_params": {
+            "domain_size_x_um": config.simulation.domain_size_x_um,
+            "domain_size_y_um": config.simulation.domain_size_y_um,
+            "resolution": config.simulation.resolution,
+            "pml_thickness_um": config.simulation.pml_thickness_um,
+            "simulation_time": config.simulation.simulation_time,
+            "source_position_x_um": resolved_source_position_x_um(config),
+            "source_position_y_um": config.source.source_position_y_um,
+            "monitor_type": config.monitor.type,
+        },
+        "material_params": asdict(config.materials),
+        "coordinate_unit": config.simulation.unit,
+        "simulation_dim": config.simulation.dimension,
+        "polarization": config.source.polarization,
+    }
+    if case_id is not None:
+        metadata["case_id"] = case_id
+    return metadata
+
+
 def main() -> None:
     args = parse_args()
     config = load_config(args.config)
@@ -25,25 +57,7 @@ def main() -> None:
         output_path,
         epsilon=epsilon,
         fields=fields,
-        metadata={
-            "wavelength_um": config.source.wavelength_um,
-            "incident_angle_deg": config.source.incident_angle_deg,
-            "lens_params": asdict(config.lens),
-            "simulation_params": {
-                "domain_size_x_um": config.simulation.domain_size_x_um,
-                "domain_size_y_um": config.simulation.domain_size_y_um,
-                "resolution": config.simulation.resolution,
-                "pml_thickness_um": config.simulation.pml_thickness_um,
-                "simulation_time": config.simulation.simulation_time,
-                "source_position_x_um": resolved_source_position_x_um(config),
-                "source_position_y_um": config.source.source_position_y_um,
-                "monitor_type": config.monitor.type,
-            },
-            "material_params": asdict(config.materials),
-            "coordinate_unit": config.simulation.unit,
-            "simulation_dim": config.simulation.dimension,
-            "polarization": config.source.polarization,
-        },
+        metadata=metadata_for_config(config),
     )
     print(f"Wrote HDF5 sample: {output_path}")
 

@@ -21,54 +21,23 @@ def build_simulation(config: FDTDConfig):
     lens = config.lens
     monitor_box = resolve_monitor_region(config.monitor, sim_cfg, lens)
 
-    # --- Step 4: EXACT biconvex lens via a Python-side material function. ---
-    # The brief's Step 3 draft approximated the lens with a rectangular mp.Block,
-    # which is physically wrong for a biconvex lens. Instead we subclass
-    # mp.material_function and override epsilon(self, r) so that Meep samples the
-    # committed biconvex_mask at every grid point: epsilon_lens inside the mask,
-    # epsilon_air outside. A single domain-covering mp.Block carries the material
-    # function so it is evaluated everywhere; default_material stays a plain air
-    # Medium (unused, since the block spans the whole cell).
-    #
-    # API UNCERTAINTY (cannot be verified without PyMeep installed): this uses
-    # mp.material_function + epsilon(self, r), the most standard version-tolerant
-    # mechanism for an exact, analytic material profile. The real verification is
-    # deferred to Step 5 in the maxwell-fdtd conda env. Alternatives considered:
-    #   * mp.MaterialGrid -- requires a precomputed epsilon array on a grid plus a
-    #     material_grid-aware geometry; more moving parts and a coarser (grid-based)
-    #     boundary than the analytic mask.
-    #   * Passing this instance as default_material directly -- also valid, but the
-    #     domain-covering Block + air default_material mirrors the brief's structure
-    #     and keeps the air fallback explicit.
-    # If mp.material_function's director/epsilon signature differs in the target
-    # Meep version, Step 5 will surface it (the test asserts a real mp.Simulation
-    # is built and the monitor box has positive size).
-    class BiconvexMaterial(mp.material_function):
-        """Exact biconvex dielectric profile sampled from biconvex_mask."""
-
-        def __init__(self, lens_cfg, eps_lens, eps_air):
-            super().__init__()
-            self._lens = lens_cfg
-            self._eps_lens = float(eps_lens)
-            self._eps_air = float(eps_air)
-
-        def epsilon(self, r):  # noqa: N803 - name prescribed by the Meep API
-            # biconvex_mask operates on arrays; wrap the scalar point into (1, 1).
-            x = np.asarray([[r.x]], dtype=np.float32)
-            y = np.asarray([[r.y]], dtype=np.float32)
-            inside = bool(biconvex_mask(x, y, self._lens)[0, 0])
-            return self._eps_lens if inside else self._eps_air
+    # --- EXACT biconvex lens via a Python-side epsilon function. ---
+    # Meep 1.33 does not accept an ``mp.material_function`` instance as a Block
+    # material (structure init raises "Expected a Medium, a Material Grid, a
+    # function, or a filename"). The version-tolerant, runnable construction is a
+    # plain ``epsilon_func`` sampled at every grid point: epsilon_lens inside the
+    # committed biconvex_mask, epsilon_air outside. ``default_material`` stays a
+    # plain air Medium as the fallback. This is the trusted single-case
+    # construction semantics that batch generation reuses unchanged (ADR-0004).
+    def epsilon_func(r) -> float:
+        # biconvex_mask operates on arrays; wrap the scalar point into (1, 1).
+        x = np.asarray([[r.x]], dtype=np.float32)
+        y = np.asarray([[r.y]], dtype=np.float32)
+        inside = bool(biconvex_mask(x, y, lens)[0, 0])
+        return config.materials.epsilon_lens if inside else config.materials.epsilon_air
 
     cell = mp.Vector3(sim_cfg.domain_size_x_um, sim_cfg.domain_size_y_um, 0)
     pml_layers = [mp.PML(sim_cfg.pml_thickness_um)]
-    lens_material = BiconvexMaterial(lens, config.materials.epsilon_lens, config.materials.epsilon_air)
-    geometry = [
-        mp.Block(
-            center=mp.Vector3(0, 0, 0),
-            size=mp.Vector3(sim_cfg.domain_size_x_um, sim_cfg.domain_size_y_um, mp.inf),
-            material=lens_material,
-        )
-    ]
     frequency = 1.0 / config.source.wavelength_um
     theta = np.deg2rad(config.source.incident_angle_deg)
     k_point = mp.Vector3(np.cos(theta), np.sin(theta), 0)
@@ -85,11 +54,12 @@ def build_simulation(config: FDTDConfig):
     simulation = mp.Simulation(
         cell_size=cell,
         boundary_layers=pml_layers,
-        geometry=geometry,
+        geometry=[],
         sources=sources,
         resolution=sim_cfg.resolution,
         k_point=k_point,
         default_material=mp.Medium(epsilon=config.materials.epsilon_air),
+        epsilon_func=epsilon_func,
         dimensions=2,
     )
     return simulation, monitor_box

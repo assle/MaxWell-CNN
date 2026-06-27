@@ -1,0 +1,383 @@
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+
+from maxwell_train.config import (
+    TrainConfig,
+    load_train_config,
+    SUPPORTED_INPUT_CHANNELS,
+    SUPPORTED_MODEL_NAMES,
+)
+
+TRAIN_CONFIG = Path("configs/train_unet_v1.yaml")
+
+
+def test_loads_train_unet_v1_config():
+    config = load_train_config(TRAIN_CONFIG)
+
+    assert isinstance(config, TrainConfig)
+    assert config.dataset.path == "data/lens_sweep_v1.h5"
+
+    assert config.split.strategy == "parameter_held_out"
+    assert config.split.test_incident_angle_min_deg == 60.0
+    assert config.split.validation_fraction == 0.1
+    assert config.split.seed == 42
+
+    assert list(config.inputs.channels) == [
+        "epsilon",
+        "wavelength",
+        "sin_incident_angle",
+        "cos_incident_angle",
+        "incident_ez_real",
+        "incident_ez_imag",
+    ]
+
+    assert config.model.name == "unet"
+    assert config.model.in_channels == 6
+    assert config.model.out_channels == 6
+    assert config.model.base_channels == 32
+    assert config.model.depth == 4
+
+    assert config.training.batch_size == 8
+    assert config.training.learning_rate == 0.001
+    assert config.training.epochs == 20
+    assert config.training.seed == 42
+
+    assert config.loss.lambda_data == 1.0
+    assert config.loss.lambda_physics == 0.0
+
+    assert config.outputs.checkpoint_dir == "runs/unet_v1/checkpoints"
+    assert config.outputs.metrics_path == "runs/unet_v1/metrics.json"
+
+
+def test_lambda_physics_defaults_to_zero(tmp_path: Path):
+    config_yaml = tmp_path / "no_physics.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+
+            inputs:
+              channels:
+                - epsilon
+                - wavelength
+                - sin_incident_angle
+                - cos_incident_angle
+                - incident_ez_real
+                - incident_ez_imag
+
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+
+            loss:
+              lambda_data: 1.0
+
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_train_config(config_yaml)
+
+    assert config.loss.lambda_data == 1.0
+    assert config.loss.lambda_physics == 0.0
+
+
+def test_in_channels_matches_input_channels_count(tmp_path: Path):
+    """The model in_channels must be consistent with the declared input channels."""
+    config = load_train_config(TRAIN_CONFIG)
+
+    assert config.model.in_channels == len(config.inputs.channels)
+
+
+def test_rejects_unsupported_input_channel(tmp_path: Path):
+    config_yaml = tmp_path / "bad_channel.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+                - not_a_real_channel
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported input channel"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_unsupported_model_name(tmp_path: Path):
+    config_yaml = tmp_path / "bad_model.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: fno
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported model name"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_negative_loss_weight(tmp_path: Path):
+    config_yaml = tmp_path / "neg_loss.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+              lambda_physics: -0.5
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="lambda_physics"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_invalid_validation_fraction(tmp_path: Path):
+    config_yaml = tmp_path / "bad_frac.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 1.5
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="validation_fraction"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_missing_dataset_path(tmp_path: Path):
+    config_yaml = tmp_path / "no_dataset.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="dataset"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_in_channels_mismatch(tmp_path: Path):
+    config_yaml = tmp_path / "mismatch.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+                - wavelength
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              checkpoint_dir: runs/unet_v1/checkpoints
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="in_channels"):
+        load_train_config(config_yaml)
+
+
+def test_supported_channel_and_model_vocabularies():
+    assert SUPPORTED_INPUT_CHANNELS == {
+        "epsilon",
+        "wavelength",
+        "sin_incident_angle",
+        "cos_incident_angle",
+        "incident_ez_real",
+        "incident_ez_imag",
+    }
+    assert SUPPORTED_MODEL_NAMES == {"unet"}
+
+
+def test_train_config_does_not_import_meep_backend():
+    """ADR-0005: training-side code must not import the Meep backend."""
+    import ast
+
+    import maxwell_train.config as config_module
+
+    source = Path(config_module.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.append(node.module)
+
+    meep_imports = [name for name in imports if "meep" in name.lower()]
+    assert not meep_imports, f"train config imports meep backend: {meep_imports}"

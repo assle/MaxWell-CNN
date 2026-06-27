@@ -12,6 +12,10 @@ _Avoid_: Raw data, examples
 One fully specified FDTD run, including geometry, materials, source condition, monitor region, and exported fields. 中文：一个完整定义的单次仿真样本，包含几何、材料、光源、监视区域和导出场。
 _Avoid_: Sample, scene, run
 
+**Parameter sweep**:
+A controlled set of per-case parameter values expanded into multiple simulation cases for one FDTD dataset. 中文：为生成一个 FDTD dataset 而将逐样本参数取值展开成多个仿真样本的受控参数扫描。
+_Avoid_: Manual case list, ad hoc batch
+
 **Symmetric biconvex lens**:
 A dielectric lens whose two curved surfaces are symmetric around the lens center and whose aperture defines the usable transverse extent. 中文：左右两个曲面关于透镜中心对称的介质双凸透镜，口径定义可用的横向范围。
 _Avoid_: Lens block, circle lens, generic lens
@@ -57,12 +61,16 @@ The thickness of the absorbing boundary layer on each side of the computational 
 _Avoid_: Total PML width, non-PML margin
 
 **Incident angle**:
-The source propagation angle in degrees, measured relative to the main `+x` propagation direction, with positive angles rotating from `+x` toward `+y`. 中文：入射光相对主传播方向 `+x` 的偏转角，单位为度；正角度表示从 `+x` 朝 `+y` 方向逆时针偏转。
-_Avoid_: Rotation, source tilt
+The source propagation angle in degrees, measured relative to the main `+x` propagation direction, with positive angles rotating from `+x` toward `+y`; it is not measured relative to the y-axis. 中文：入射光相对主传播方向 `+x` 的偏转角，单位为度；正角度表示从 `+x` 朝 `+y` 方向逆时针偏转，不是相对 y 轴的夹角。
+_Avoid_: Rotation, source tilt, y-axis angle
 
 **Incident-angle input encoding**:
 The training-side representation that derives `sin(angle)` and `cos(angle)` maps from the stored `incident_angle_deg` value for each simulation case. 中文：训练侧从 HDF5 中保存的 `incident_angle_deg` 派生出的入射角输入编码，推荐使用 `sin(angle)` 和 `cos(angle)` 两张 map，而不是直接使用角度值 map。
 _Avoid_: Raw angle map, rotation feature
+
+**Incident field prior**:
+The training-side input representation of the background incident `Ez` plane wave, aligned to the same monitor region as the epsilon map and field data. 中文：训练侧输入中表示背景入射 `Ez` 平面波的先验通道，与介电常数图和场数据使用同一个监视区域。
+_Avoid_: Incident label, scattered-field target, full incident H/E bundle
 
 **Source plane**:
 The planar continuous-wave source location for a simulation case, positioned inside the non-PML physical domain and to the left of the lens for the fixed `+x` main propagation direction. 中文：单个仿真样本中的连续波平面源位置；在第一版 `+x` 主传播方向下，它必须位于非 PML 物理区域内并位于透镜左侧。
@@ -97,8 +105,8 @@ The 2D transverse-magnetic polarization convention where `Ez`, `Hx`, and `Hy` ar
 _Avoid_: TM, transverse magnetic mode
 
 **Steady-state complex field**:
-The complex-valued field response sampled after the continuous-wave simulation has reached its configured extraction time. 中文：连续波仿真达到设定提取时间后采样得到的复数稳态场响应。
-_Avoid_: Snapshot, raw time series
+The total complex-valued field response sampled after the continuous-wave simulation has reached its configured extraction time, without subtracting an incident-field reference. 中文：连续波仿真达到设定提取时间后采样得到的总复数稳态场响应，不减去入射场参考。
+_Avoid_: Scattered field, incident-subtracted field, snapshot, raw time series
 
 **Field channel**:
 One exported real-valued slice derived from a physical field component, such as the real or imaginary part of `Hx`, `Hy`, or `Ez`. 中文：由物理场分量拆出的一个实值导出通道，例如 `Hx`、`Hy` 或 `Ez` 的实部或虚部。
@@ -112,9 +120,17 @@ _Avoid_: Arbitrary channel order, component list
 An HDF5 group that stores per-case scalar parameters as one dataset per parameter, each shaped `[N]`. 中文：按列存储仿真样本标量参数的 HDF5 group，每个参数对应一个 `[N]` dataset，例如 `/lens_params/aperture_um`。
 _Avoid_: JSON metadata blob, mixed attribute group
 
+**Case ID**:
+A stable row identifier for a simulation case inside an HDF5 dataset, aligned with the same row index in `epsilon`, `fields`, and columnar parameter groups. 中文：HDF5 dataset 中单个仿真样本的稳定行标识，与 `epsilon`、`fields` 和各个参数列的同一行对应。
+_Avoid_: Progress counter, temporary loop index
+
 **HDF5 schema attribute**:
 A file-level HDF5 attribute used for schema-wide constants that apply to every simulation case in the file, such as `coordinate_unit`, `backend`, `simulation_dim`, `polarization`, and `field_component_order`. 中文：用于记录整份文件都相同的数据契约常量的 HDF5 文件级 attribute，不用于存储逐样本变化的参数。
 _Avoid_: Per-case parameter, JSON parameter blob
+
+**Fixed-shape training dataset**:
+An FDTD dataset whose simulation cases share the same exported `Ny x Nx` epsilon and field grid, allowing one training run to use a single input/output tensor shape. 中文：所有仿真样本共享同一个导出 `Ny x Nx` 介电常数和场网格的 FDTD dataset，使一次训练只需要一种输入输出张量形状。
+_Avoid_: Variable-size dataset, mixed-resolution batch
 
 **Monitor region**:
 The spatial region from which epsilon and field values are extracted for an exported simulation case. 中文：为导出仿真样本而提取介电常数和场值的空间区域。
@@ -139,3 +155,31 @@ _Avoid_: Focal preset, unconstrained box, PML region
 **Surrogate model**:
 A learned model trained to approximate the field response that would otherwise require running the FDTD simulation. 中文：用于近似 FDTD 场响应的学习模型，目标是替代昂贵的仿真计算。
 _Avoid_: CNN, predictor
+
+**Supervised baseline**:
+A surrogate model trained with field-label error only, used as the reference point for judging whether physics residuals improve the result. 中文：只用场标签误差训练得到的替代模型，用来作为判断物理残差是否带来改进的基准。
+_Avoid_: Final physics-informed model, untrained comparison
+
+**Training-side channel standardization**:
+A reversible training-only scaling of each exported field channel using dataset-level statistics, leaving the HDF5 field values in their original FDTD scale. 中文：训练侧按整份数据集的统计量对每个导出场通道做可逆标准化，HDF5 中的场值仍保持原始 FDTD 尺度。
+_Avoid_: Source amplitude normalization, per-sample normalization, HDF5 rescaling
+
+**Parameter-held-out split**:
+A train/validation/test split that withholds selected source or lens parameter ranges to evaluate surrogate-model generalization beyond random row-level separation. 中文：按光源或透镜参数范围留出训练、验证和测试集合，用来评估替代模型在随机逐行切分之外的泛化能力。
+_Avoid_: Pure random split, row-only split
+
+**Physics residual**:
+The mismatch obtained when a predicted steady-state complex field is substituted back into the governing Maxwell equations. 中文：把模型预测的复数稳态场代回 Maxwell 方程后得到的方程不满足程度。
+_Avoid_: Data loss, label error, visual error
+
+**Full-domain physics residual**:
+A physics residual evaluated over the whole exported monitor region before any clean-interior masking is applied. 中文：在导出的整个监视区域上计算的物理残差，暂不排除光源附近、材料边界或区域边缘。
+_Avoid_: Masked residual, clean-interior residual
+
+**Maxwell curl residual**:
+A first-order physics residual that checks the coupled curl relationships among the predicted `Hx`, `Hy`, and `Ez` steady-state complex fields. 中文：一种一阶物理残差，用来检查预测的 `Hx`、`Hy` 与 `Ez` 复数稳态场之间的旋度耦合关系。
+_Avoid_: Ez-only residual, Helmholtz-only residual
+
+**Normalized training units**:
+The training-side unit convention that keeps the FDTD dataset's micrometer coordinate scale and Meep-style normalized frequency/permittivity values when evaluating physics residuals. 中文：训练侧计算物理残差时沿用 FDTD dataset 的微米坐标尺度以及 Meep 风格的归一化频率和介电常数，不切换到 SI 单位。
+_Avoid_: SI residual units, absolute permittivity constants

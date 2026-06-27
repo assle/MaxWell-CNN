@@ -1,0 +1,26 @@
+# configs/lens_sweep_v1.yaml
+base_config: configs/fdtd_lens.yaml
+
+dataset:
+  name: lens_sweep_v1
+  output: data/lens_sweep_v1.h5
+
+sweep:
+  lens.aperture_um:
+    uniform:
+      min: 3.0
+      max: 4.2
+      count: 20
+      seed: 42
+
+  source.wavelength_um:
+    values: [0.95, 1.25, 1.55]
+
+  source.incident_angle_deg:
+    range:
+      start: 0
+      stop: 70
+      step: 5
+
+  materials.epsilon_lens:
+    values: [2.4964]
