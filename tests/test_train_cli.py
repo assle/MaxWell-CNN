@@ -117,6 +117,14 @@ def test_help_parses_config_flag():
     assert "--config" in result.stdout
 
 
+def test_select_training_device_prefers_cuda(monkeypatch):
+    monkeypatch.setattr(train_module.torch.cuda, "is_available", lambda: True)
+
+    device = train_module._select_training_device()
+
+    assert device.type == "cuda"
+
+
 def test_tiny_training_run_completes_and_writes_outputs(tmp_path: Path):
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
@@ -137,6 +145,7 @@ def test_tiny_training_run_completes_and_writes_outputs(tmp_path: Path):
     metrics = json.loads(metrics_path.read_text())
     assert "supervised_field_error" in metrics
     assert "physics_residual" in metrics
+    assert metrics["device"] in {"cpu", "cuda"}
     # Supervised error is a finite number.
     assert isinstance(metrics["supervised_field_error"], (int, float))
     assert np.isfinite(metrics["supervised_field_error"])

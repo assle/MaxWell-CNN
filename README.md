@@ -64,8 +64,8 @@ Notes for the first version:
 ## Train A Surrogate
 
 The first training CLI runs a U-Net supervised baseline by default (`lambda_physics = 0`) with an optional configurable Maxwell curl physics residual.
+When PyTorch can see CUDA, training automatically runs on the GPU; otherwise it falls back to CPU.
 
 ```bash
 mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_v1.yaml
 ```
-

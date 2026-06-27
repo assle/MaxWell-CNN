@@ -48,11 +48,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def set_seed(seed: int) -> None:
-    """Deterministic seed setup for python, NumPy, and PyTorch (CPU)."""
+    """Deterministic seed setup for python, NumPy, and PyTorch."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
     torch.use_deterministic_algorithms(False)
+
+
+def _select_training_device() -> torch.device:
+    """Use CUDA for training when PyTorch can see an NVIDIA GPU."""
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def _materialize_split(
@@ -149,7 +156,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 def run_training(config: TrainConfig) -> None:
     set_seed(config.training.seed)
-    device = torch.device("cpu")
+    device = _select_training_device()
+    print(f"Using training device: {device}")
 
     channels = list(config.inputs.channels)
 
@@ -243,6 +251,7 @@ def run_training(config: TrainConfig) -> None:
             "standardizer": standardizer.to_dict(),
             "lambda_data": config.loss.lambda_data,
             "lambda_physics": config.loss.lambda_physics,
+            "device": str(device),
         },
         checkpoint_path,
     )
@@ -273,6 +282,7 @@ def run_training(config: TrainConfig) -> None:
     metrics["train_cases"] = int(len(split.train))
     metrics["validation_cases"] = int(len(split.validation))
     metrics["test_cases"] = int(len(split.test))
+    metrics["device"] = str(device)
 
     metrics_path = Path(config.outputs.metrics_path)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
