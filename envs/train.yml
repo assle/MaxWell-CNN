@@ -6,8 +6,11 @@ channels:
   - conda-forge
 dependencies:
   - python=3.11
-  - pytorch
-  - pytorch-cuda=12.1
+  # Keep PyTorch on the official pytorch/nvidia CUDA builds. Without explicit
+  # channel-qualified specs, mamba may resolve a newer CPU-only conda-forge
+  # build even when pytorch-cuda is present.
+  - pytorch::pytorch
+  - nvidia::pytorch-cuda=12.1
   - numpy
   - h5py
   - matplotlib

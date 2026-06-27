@@ -26,7 +26,13 @@ mamba env create -f envs/fdtd.yml
 Create the training environment on Windows or Linux:
 
 ```bash
-mamba env create -f envs/train.yml
+mamba env create --strict-channel-priority -f envs/train.yml
+```
+
+For NVIDIA GPU training, verify that the installed PyTorch build can see CUDA:
+
+```bash
+mamba run -n maxwell-train python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
 ```
 
 ## Generate One Case
@@ -62,5 +68,4 @@ The first training CLI runs a U-Net supervised baseline by default (`lambda_phys
 ```bash
 mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_v1.yaml
 ```
-
 
