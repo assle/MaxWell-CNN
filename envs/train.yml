@@ -10,7 +10,7 @@ dependencies:
   # channel-qualified specs, mamba may resolve a newer CPU-only conda-forge
   # build even when pytorch-cuda is present.
   - pytorch::pytorch
-  - nvidia::pytorch-cuda=12.1
+  - pytorch::pytorch-cuda=12.1
   - numpy
   - h5py
   - matplotlib
