@@ -35,5 +35,7 @@ loss:
   lambda_physics: 0.0
 
 outputs:
-  checkpoint_dir: runs/unet_v1/checkpoints
-  metrics_path: runs/unet_v1/metrics.json
+  run_root: runs
+  run_label: supervised_baseline
+  plot: true
+  dataset_hash: true

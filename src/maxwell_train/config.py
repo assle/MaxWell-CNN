@@ -78,8 +78,23 @@ class LossConfig:
 
 @dataclass(frozen=True)
 class OutputsConfig:
-    checkpoint_dir: str
-    metrics_path: str
+    """Training run output contract (ADR-0006).
+
+    A Training run writes to a unique, non-overwritten directory under
+    ``run_root`` rather than to reusable ``checkpoint_dir`` / ``metrics_path``
+    slots. ``run_label`` is an optional human-readable tag folded into the run
+    directory name; ``plot`` and ``dataset_hash`` toggle optional output
+    behavior and default on.
+    """
+
+    run_root: str
+    run_label: str | None = None
+    plot: bool = True
+    dataset_hash: bool = True
+
+
+# Output fields from the pre-ADR-0006 contract that are no longer accepted.
+_REJECTED_OUTPUT_FIELDS = ("checkpoint_dir", "metrics_path")
 
 
 @dataclass(frozen=True)
@@ -144,9 +159,20 @@ def load_train_config(path: str | Path) -> TrainConfig:
     )
 
     outputs_raw = _require(raw, "outputs", "outputs")
+    rejected = [field for field in _REJECTED_OUTPUT_FIELDS if field in outputs_raw]
+    if rejected:
+        raise ValueError(
+            "outputs."
+            + " and outputs.".join(rejected)
+            + " are no longer part of the output contract; use outputs.run_root "
+            "(and optional run_label, plot, dataset_hash) for unique Training run "
+            "directories (ADR-0006)"
+        )
     outputs = OutputsConfig(
-        checkpoint_dir=_require(outputs_raw, "checkpoint_dir", "outputs"),
-        metrics_path=_require(outputs_raw, "metrics_path", "outputs"),
+        run_root=_require(outputs_raw, "run_root", "outputs"),
+        run_label=outputs_raw.get("run_label"),
+        plot=bool(outputs_raw.get("plot", True)),
+        dataset_hash=bool(outputs_raw.get("dataset_hash", True)),
     )
 
     config = TrainConfig(
@@ -201,8 +227,8 @@ def validate_train_config(config: TrainConfig) -> None:
             "(hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag)"
         )
 
-    if config.training.batch_size <= 0:
-        raise ValueError("training.batch_size must be positive")
+    if not config.outputs.run_root or not config.outputs.run_root.strip():
+        raise ValueError("outputs.run_root must be a non-empty path")
     if config.training.learning_rate <= 0:
         raise ValueError("training.learning_rate must be positive")
     if config.training.epochs <= 0:

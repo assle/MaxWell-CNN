@@ -47,8 +47,10 @@ def test_loads_train_unet_v1_config():
     assert config.loss.lambda_data == 1.0
     assert config.loss.lambda_physics == 0.0
 
-    assert config.outputs.checkpoint_dir == "runs/unet_v1/checkpoints"
-    assert config.outputs.metrics_path == "runs/unet_v1/metrics.json"
+    assert config.outputs.run_root == "runs"
+    assert config.outputs.run_label == "supervised_baseline"
+    assert config.outputs.plot is True
+    assert config.outputs.dataset_hash is True
 
 
 def test_lambda_physics_defaults_to_zero(tmp_path: Path):
@@ -91,8 +93,8 @@ def test_lambda_physics_defaults_to_zero(tmp_path: Path):
               lambda_data: 1.0
 
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -141,8 +143,8 @@ def test_rejects_unsupported_input_channel(tmp_path: Path):
             loss:
               lambda_data: 1.0
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -181,8 +183,8 @@ def test_rejects_unsupported_model_name(tmp_path: Path):
             loss:
               lambda_data: 1.0
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -222,8 +224,8 @@ def test_rejects_negative_loss_weight(tmp_path: Path):
               lambda_data: 1.0
               lambda_physics: -0.5
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -262,8 +264,8 @@ def test_rejects_invalid_validation_fraction(tmp_path: Path):
             loss:
               lambda_data: 1.0
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -300,8 +302,8 @@ def test_rejects_missing_dataset_path(tmp_path: Path):
             loss:
               lambda_data: 1.0
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
@@ -341,14 +343,180 @@ def test_rejects_in_channels_mismatch(tmp_path: Path):
             loss:
               lambda_data: 1.0
             outputs:
-              checkpoint_dir: runs/unet_v1/checkpoints
-              metrics_path: runs/unet_v1/metrics.json
+              run_root: runs
+              run_label: supervised_baseline
             """
         ),
         encoding="utf-8",
     )
 
     with pytest.raises(ValueError, match="in_channels"):
+        load_train_config(config_yaml)
+
+
+def test_outputs_defaults_plot_and_dataset_hash_to_true(tmp_path: Path):
+    """plot and dataset_hash default to true; run_label defaults to None."""
+    config_yaml = tmp_path / "outputs_defaults.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_train_config(config_yaml)
+
+    assert config.outputs.run_root == "runs"
+    assert config.outputs.run_label is None
+    assert config.outputs.plot is True
+    assert config.outputs.dataset_hash is True
+
+
+def test_rejects_old_checkpoint_dir_output(tmp_path: Path):
+    """ADR-0006: checkpoint_dir is no longer part of the output contract."""
+    config_yaml = tmp_path / "old_checkpoint.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+              checkpoint_dir: runs/unet_v1/checkpoints
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="checkpoint_dir"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_old_metrics_path_output(tmp_path: Path):
+    """ADR-0006: metrics_path is no longer part of the output contract."""
+    config_yaml = tmp_path / "old_metrics.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+              metrics_path: runs/unet_v1/metrics.json
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="metrics_path"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_missing_run_root(tmp_path: Path):
+    """outputs.run_root is required for the new output contract."""
+    config_yaml = tmp_path / "no_run_root.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_label: supervised_baseline
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="run_root"):
         load_train_config(config_yaml)
 
 

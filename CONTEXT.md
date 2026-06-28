@@ -164,6 +164,10 @@ _Avoid_: Final physics-informed model, untrained comparison
 A reversible training-only scaling of each exported field channel using dataset-level statistics, leaving the HDF5 field values in their original FDTD scale. 中文：训练侧按整份数据集的统计量对每个导出场通道做可逆标准化，HDF5 中的场值仍保持原始 FDTD 尺度。
 _Avoid_: Source amplitude normalization, per-sample normalization, HDF5 rescaling
 
+**Training run**:
+One invocation of the training CLI with one resolved training config, producing a unique, non-overwritten record of its model checkpoints, per-epoch metrics, summary, and plots. 中文：一次训练命令执行及其配置解析后的完整结果记录；每次 training run 都必须唯一保存，不能覆盖旧结果。
+_Avoid_: Experiment, training session, reusable output slot
+
 **Parameter-held-out split**:
 A train/validation/test split that withholds selected source or lens parameter ranges to evaluate surrogate-model generalization beyond random row-level separation. 中文：按光源或透镜参数范围留出训练、验证和测试集合，用来评估替代模型在随机逐行切分之外的泛化能力。
 _Avoid_: Pure random split, row-only split
@@ -171,6 +175,10 @@ _Avoid_: Pure random split, row-only split
 **Physics residual**:
 The mismatch obtained when a predicted steady-state complex field is substituted back into the governing Maxwell equations. 中文：把模型预测的复数稳态场代回 Maxwell 方程后得到的方程不满足程度。
 _Avoid_: Data loss, label error, visual error
+
+**Relative field error**:
+A scale-normalized field-prediction error computed as the full-field L2 error divided by the full-field L2 norm of the target across all exported field channels. 中文：在所有导出场通道上计算全场 L2 误差，并除以目标场全场 L2 范数得到的归一化场预测误差，用作论文和汇报中的主比较指标。
+_Avoid_: Accuracy, classification score, raw RMSE
 
 **Full-domain physics residual**:
 A physics residual evaluated over the whole exported monitor region before any clean-interior masking is applied. 中文：在导出的整个监视区域上计算的物理残差，暂不排除光源附近、材料边界或区域边缘。
