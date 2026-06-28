@@ -260,7 +260,7 @@ Expected: PASS.
 - Modify: `src/maxwell_train/train.py`
 - Modify: `tests/test_train_cli.py`
 
-- [ ] **Step 1: Write training-loop tests**
+- [x] **Step 1: Write training-loop tests**
 
 Use a tiny HDF5 fixture and a short config. Assert:
 
@@ -280,7 +280,11 @@ uv run pytest tests/test_train_cli.py -q
 
 Expected: FAIL before training-loop changes.
 
-- [ ] **Step 2: Refactor loss computation**
+> Slice note (2026-06-28, issue #8): tests cover the per-epoch train/validation rows, no per-epoch test rows, loss components, relative field error summaries, the Training run directory + `metrics.jsonl`/`metrics.csv`, and failed-run manifest marking.
+>
+> Slice note (2026-06-28, issue #9): the remaining `best_validation.pt` / `final.pt` / `summary.json` / best-checkpoint-selection assertions are now written and pass (`test_saves_best_validation_and_final_checkpoints`, `test_summary_json_exists_and_has_test_results`, `test_metrics_jsonl_still_has_no_per_epoch_test_rows_after_test_eval`, `test_best_checkpoint_matches_lowest_validation_median`).
+
+- [x] **Step 2: Refactor loss computation**
 
 Return loss components separately:
 
@@ -290,7 +294,7 @@ Return loss components separately:
 
 Use the same formula for train and validation loss. Validation loss must not backpropagate.
 
-- [ ] **Step 3: Evaluate train and validation every epoch**
+- [x] **Step 3: Evaluate train and validation every epoch**
 
 For each epoch:
 
@@ -300,7 +304,9 @@ For each epoch:
 - append split-level metrics to `metrics.jsonl` and `metrics.csv`.
 - update `best_validation.pt` when validation median relative field error improves.
 
-- [ ] **Step 4: Evaluate test only after training**
+> Slice note (2026-06-28, issue #8 → #9): per-epoch train/validation evaluation + `metrics.jsonl`/`metrics.csv` rows landed in #8. The `best_validation.pt` selection clause (lowest validation `relative_field_error_median`, never test) landed in #9.
+
+- [x] **Step 4: Evaluate test only after training**
 
 After training:
 
@@ -309,11 +315,13 @@ After training:
 - evaluate test for `final.pt`.
 - write both results to `summary.json`.
 
-- [ ] **Step 5: Handle failed runs**
+> Slice note (2026-06-28, issue #9): implemented. `final.pt` always saved; `best_validation.pt` saved on validation-median improvement; both checkpoints reloaded from disk and evaluated on the test split after training; results written to `summary.json`. Test is never evaluated per epoch and never drives selection.
+
+- [x] **Step 5: Handle failed runs**
 
 Wrap the top-level training execution so unexpected exceptions mark the Training run as `failed` in `manifest.json` before re-raising.
 
-- [ ] **Step 6: Run training CLI tests**
+- [x] **Step 6: Run training CLI tests**
 
 ```bash
 uv run pytest tests/test_train_cli.py -q
@@ -330,7 +338,7 @@ Expected: PASS.
 - Modify: `src/maxwell_train/train.py`
 - Add or modify plot tests.
 
-- [ ] **Step 1: Write plot tests**
+- [x] **Step 1: Write plot tests**
 
 Use a small synthetic `metrics.jsonl` and `summary.json`. Assert that plot generation writes:
 
@@ -350,7 +358,9 @@ uv run pytest tests/test_plot.py tests/test_train_cli.py -q
 
 Expected: FAIL before plot implementation if new tests are added.
 
-- [ ] **Step 2: Implement plots**
+> Slice note (2026-06-28, issue #10): plot tests live in `tests/test_training_plots.py` (synthetic metrics/summary, dedicated to the training-run plots) plus two CLI tests in `tests/test_train_cli.py` (`test_plot_true_generates_all_plots`, `test_plot_false_skips_plots_but_keeps_metrics_and_summary`). `tests/test_plot.py` is the unrelated FDTD HDF5 preview test and is left untouched.
+
+- [x] **Step 2: Implement plots**
 
 Generate plots once after training completes:
 
@@ -360,11 +370,13 @@ Generate plots once after training completes:
 - `physics_residual_curve.png`: train/validation median and p90 physics residual.
 - `per_channel_relative_error.png`: validation and test per-channel relative error for `best_validation.pt`.
 
-- [ ] **Step 3: Respect `outputs.plot`**
+> Slice note (2026-06-28, issue #10): implemented in `src/maxwell_train/plots.py`. Per-epoch rows carry a scalar `physics_residual`, so `physics_residual_curve.png` plots that scalar for train/validation (no invented per-case physics files). `per_channel_relative_error.png` is a grouped bar of the `median` per-channel relative field error from `summary.json`'s `best_validation.test` / `final.test` sections — predictions are not recomputed.
+
+- [x] **Step 3: Respect `outputs.plot`**
 
 If `plot: false`, skip plot generation but still write metrics and summary.
 
-- [ ] **Step 4: Run plot tests**
+- [x] **Step 4: Run plot tests**
 
 ```bash
 uv run pytest tests/test_plot.py tests/test_train_cli.py -q
