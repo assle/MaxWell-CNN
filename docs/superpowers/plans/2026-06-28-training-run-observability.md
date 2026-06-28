@@ -392,7 +392,7 @@ Expected: PASS.
 - Modify: `README.md`
 - Optionally modify: `docs/superpowers/plans/2026-06-26-training-surrogate-physics-loss.md` only if cross-linking is useful.
 
-- [ ] **Step 1: Update README training command/output docs**
+- [x] **Step 1: Update README training command/output docs**
 
 Document:
 
@@ -402,33 +402,39 @@ Document:
 - that test is reserved for final reporting.
 - that relative field error is the primary paper-facing metric.
 
-- [ ] **Step 2: Mention no external tracking dependency**
+- [x] **Step 2: Mention no external tracking dependency**
 
 Make clear that Training run artifacts are local files under `runs/`.
+
+> Slice note (2026-06-28, issue #11): README's "Train A Surrogate" section now documents the output config, full run directory layout, artifact meanings, train/validation/test roles, relative field error, local-only tracking, and verification commands. No cross-link added to the 2026-06-26 physics-loss plan (optional, not needed).
 
 ---
 
 ### Task 7: Verification
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 ```bash
 uv run pytest tests/test_train_config.py tests/test_train_cli.py tests/test_training_run_outputs.py -q
 ```
 
-- [ ] **Step 2: Run plot/metrics tests**
+- [x] **Step 2: Run plot/metrics tests**
 
 ```bash
 uv run pytest tests/test_plot.py tests/test_physics_residual.py -q
 ```
 
-- [ ] **Step 3: Run full non-Meep suite**
+> Slice note (2026-06-28, issue #11): the issue's requested plot/metrics command is `uv run pytest tests/test_training_plots.py tests/test_metrics.py -q`, which was run and passes. The plan's literal `tests/test_plot.py tests/test_physics_residual.py` pair (FDTD preview + physics residual) also passes.
+
+- [x] **Step 3: Run full non-Meep suite**
 
 ```bash
 uv run pytest -q
 ```
 
 Expected: PASS without PyMeep installed.
+
+> Slice note (2026-06-28, issue #11): full suite passes (187 passed, 1 skipped — PyMeep not installed).
 
 ---
 
