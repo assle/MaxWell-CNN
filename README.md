@@ -53,11 +53,15 @@ mamba run -n maxwell-fdtd python -m maxwell_fdtd.generate_batch --batch-config c
 
 # Run the full batch:
 mamba run -n maxwell-fdtd python -m maxwell_fdtd.generate_batch --batch-config configs/lens_sweep_v1.yaml
+
+# Run FDTD extraction with four worker processes while writing one HDF5 file:
+mamba run -n maxwell-fdtd python -m maxwell_fdtd.generate_batch --batch-config configs/lens_sweep_v1.yaml --workers 4
 ```
 
 Notes for the first version:
 
 - Batch output is a single HDF5 file (`data/lens_sweep_v1.h5`).
+- `--workers` defaults to `1`. Values above `1` run multiple FDTD cases in parallel, but the main process still writes the HDF5 file.
 - If the output file already exists, the command fails before invoking Meep. Delete the file manually before regenerating.
 - There is no `--overwrite` and no `--resume`. If a simulation fails mid-batch, the partial HDF5 contains only the completed cases.
 

@@ -1,20 +1,25 @@
 """Batch generation for first-version FDTD parameter sweeps.
 
 Loads a batch config, expands a deterministic :term:`Parameter sweep` into validated
-``Simulation case`` configs, and runs them sequentially through the existing Meep
-backend, appending each successful case to one multi-case HDF5 file (ADR-0003).
+``Simulation case`` configs, and runs them through the existing Meep backend,
+appending each successful case to one multi-case HDF5 file (ADR-0003).
 
-First version: single process, sequential, strict validation, no resume, no
-overwrite. If the target HDF5 already exists the command fails before invoking Meep.
+The default runtime remains single process and sequential. Passing ``--workers N``
+uses multiple worker processes for FDTD extraction while keeping final HDF5 writes
+in the main process. Strict validation, no resume, and no overwrite are preserved:
+if the target HDF5 already exists the command fails before invoking Meep.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from maxwell_fdtd.batch_config import (
     BatchConfig,
+    ExpandedCase,
     RangeSweep,
     UniformSweep,
     ValueSweep,
@@ -28,6 +33,21 @@ from maxwell_fdtd.hdf5 import HDF5DatasetWriter
 from maxwell_fdtd.meep_backend import run_and_extract_fields
 
 
+@dataclass(frozen=True)
+class SimulationResult:
+    case_id: int
+    epsilon: object
+    fields: object
+    metadata: dict
+
+
+def _positive_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("workers must be >= 1")
+    return parsed
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate a multi-case FDTD HDF5 dataset from a parameter sweep."
@@ -37,6 +57,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--dry-run",
         action="store_true",
         help="Expand and validate cases, print a summary, and exit without running Meep or writing HDF5.",
+    )
+    parser.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=1,
+        help="Number of worker processes used for FDTD extraction. Default: 1.",
     )
     return parser.parse_args(argv)
 
@@ -58,26 +84,64 @@ def main(argv: Sequence[str] | None = None) -> None:
             f"output already exists: {output_path}. Delete it manually before regenerating."
         )
 
-    completed = _run_full(batch, configs, cases, output_path)
+    completed = _run_full(batch, configs, cases, output_path, workers=args.workers)
     print(f"Wrote HDF5 dataset: {output_path} ({completed} cases)")
 
 
 def _run_full(
     batch: BatchConfig,
     configs: list[FDTDConfig],
-    cases,
+    cases: list[ExpandedCase],
     output_path: Path,
+    *,
+    workers: int = 1,
+    executor_factory: Callable[..., ProcessPoolExecutor] = ProcessPoolExecutor,
 ) -> int:
     with HDF5DatasetWriter(output_path, planned_case_count=len(configs)) as writer:
-        for config, case in zip(configs, cases):
-            epsilon, fields = run_and_extract_fields(config)
+        for result in _iter_results(
+            configs,
+            cases,
+            workers=workers,
+            executor_factory=executor_factory,
+        ):
             writer.append(
-                epsilon=epsilon,
-                fields=fields,
-                metadata=metadata_for_config(config, case_id=case.case_id),
+                epsilon=result.epsilon,
+                fields=result.fields,
+                metadata=result.metadata,
             )
-            print(f"  case_id={case.case_id}/{len(configs) - 1} done")
+            print(f"  case_id={result.case_id}/{len(configs) - 1} done")
     return writer.completed_count
+
+
+def _iter_results(
+    configs: list[FDTDConfig],
+    cases: list[ExpandedCase],
+    *,
+    workers: int,
+    executor_factory: Callable[..., ProcessPoolExecutor],
+):
+    tasks = list(zip(configs, cases))
+    if workers == 1:
+        for task in tasks:
+            yield _run_case(task)
+        return
+
+    with executor_factory(max_workers=workers) as executor:
+        yield from executor.map(_run_case, tasks)
+
+
+def _run_case(task: tuple[FDTDConfig, ExpandedCase]) -> SimulationResult:
+    config, case = task
+    try:
+        epsilon, fields = run_and_extract_fields(config)
+    except Exception as exc:
+        raise RuntimeError(f"case_id={case.case_id} failed during FDTD extraction") from exc
+    return SimulationResult(
+        case_id=case.case_id,
+        epsilon=epsilon,
+        fields=fields,
+        metadata=metadata_for_config(config, case_id=case.case_id),
+    )
 
 
 def _print_dry_run_summary(batch: BatchConfig, cases) -> None:

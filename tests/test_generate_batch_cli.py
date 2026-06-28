@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from maxwell_fdtd import generate_batch
+from maxwell_fdtd.batch_config import materialize_case_config
 
 BATCH_CONFIG = "configs/lens_sweep_v1.yaml"
 
@@ -20,6 +21,7 @@ def test_help_exits_zero():
     )
     assert "--batch-config" in result.stdout
     assert "--dry-run" in result.stdout
+    assert "--workers" in result.stdout
 
 
 def test_dry_run_prints_summary_and_writes_no_hdf5(tmp_path, capsys, monkeypatch):
@@ -121,6 +123,59 @@ def test_full_run_calls_shared_extractor_once_per_case(tmp_path, monkeypatch):
         assert h5["case_id"].shape == (2,)
 
 
+def test_workers_must_be_positive(tmp_path, monkeypatch):
+    batch_yaml = tmp_path / "tiny.yaml"
+    out = tmp_path / "tiny.h5"
+    _write_tiny_batch(batch_yaml, out_path=str(out))
+
+    monkeypatch.setattr(generate_batch, "run_and_extract_fields", _failing_extractor)
+    with pytest.raises(SystemExit):
+        generate_batch.main(["--batch-config", str(batch_yaml), "--workers", "0"])
+
+    assert not out.exists()
+
+
+def test_parallel_run_uses_executor_and_main_process_writer(tmp_path, monkeypatch):
+    batch_yaml = tmp_path / "tiny.yaml"
+    out = tmp_path / "tiny.h5"
+    _write_tiny_batch(batch_yaml, out_path=str(out))
+
+    monkeypatch.setattr(generate_batch, "run_and_extract_fields", _fake_extractor)
+    batch = generate_batch.load_batch_config(batch_yaml)
+    base = generate_batch.load_config(batch.base_config)
+    cases = generate_batch.expand_batch_cases(batch)
+    configs = generate_batch.materialize_and_validate_cases(base, cases)
+    fake_executor = _FakeExecutorFactory()
+
+    completed = generate_batch._run_full(
+        batch,
+        configs,
+        cases,
+        out,
+        workers=2,
+        executor_factory=fake_executor,
+    )
+
+    assert completed == 2
+    assert fake_executor.requested_workers == 2
+    assert fake_executor.submitted_case_ids == [0, 1]
+    with h5py.File(out, "r") as h5:
+        assert list(h5["case_id"][:]) == [0, 1]
+        assert h5["fields"].shape == (2, 6, 8, 10)
+        np.testing.assert_allclose(h5["incident_angle_deg"][:], [0.0, 5.0])
+
+
+def test_worker_failure_reports_case_id(monkeypatch):
+    batch = generate_batch.load_batch_config(BATCH_CONFIG)
+    base = generate_batch.load_config(batch.base_config)
+    case = generate_batch.expand_batch_cases(batch)[3]
+    config = materialize_case_config(base, case)
+
+    monkeypatch.setattr(generate_batch, "run_and_extract_fields", _failing_extractor)
+    with pytest.raises(RuntimeError, match="case_id=3"):
+        generate_batch._run_case((config, case))
+
+
 def _failing_extractor(config):
     raise AssertionError("Meep must not run in this test")
 
@@ -129,6 +184,27 @@ def _fake_extractor(config):
     epsilon = np.full((8, 10), config.materials.epsilon_lens, dtype=np.float32)
     fields = np.zeros((6, 8, 10), dtype=np.float32)
     return epsilon, fields
+
+
+class _FakeExecutorFactory:
+    def __init__(self):
+        self.requested_workers = None
+        self.submitted_case_ids = []
+
+    def __call__(self, *, max_workers: int):
+        self.requested_workers = max_workers
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def map(self, func, tasks):
+        task_list = list(tasks)
+        self.submitted_case_ids = [case.case_id for _, case in task_list]
+        return [func(task) for task in task_list]
 
 
 def _write_lens_sweep_batch(path: Path, out_path: str) -> None:
