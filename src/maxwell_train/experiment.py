@@ -16,6 +16,7 @@ the training-side dataset loader, PyYAML, and the standard library.
 """
 from __future__ import annotations
 
+import csv
 import dataclasses
 import hashlib
 import json
@@ -127,6 +128,45 @@ def _to_serializable(obj: Any) -> Any:
     return obj
 
 
+def _json_default(obj: Any) -> Any:
+    """Fallback ``default`` for ``json.dumps`` of metric rows.
+
+    NumPy scalars are coerced to plain Python numbers; anything else raises so
+    accidental non-JSON types surface loudly instead of silently mis-serializing.
+    """
+    import numpy as np
+
+    if isinstance(obj, (np.floating, np.integer)):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _flatten_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Flatten a metrics row into CSV columns.
+
+    Scalars pass through; nested mappings are expanded one level deep as
+    ``parent.child`` (so a per-channel summary dict becomes columns like
+    ``per_channel_relative_field_error.hx_real.median``); lists and deeper
+    structures are dropped from CSV (they remain in the JSONL row).
+    """
+    flat: dict[str, Any] = {}
+    for key, value in row.items():
+        if isinstance(value, dict):
+            for sub_key, sub_value in value.items():
+                if isinstance(sub_value, dict):
+                    for leaf_key, leaf_value in sub_value.items():
+                        flat[f"{key}.{sub_key}.{leaf_key}"] = leaf_value
+                else:
+                    flat[f"{key}.{sub_key}"] = sub_value
+        elif isinstance(value, (list, tuple)):
+            continue
+        else:
+            flat[key] = value
+    return flat
+
+
 class TrainingRun:
     """One unique Training run directory and its manifest/config snapshots."""
 
@@ -221,6 +261,99 @@ class TrainingRun:
     def read_manifest(self) -> dict[str, Any]:
         with self.manifest_path.open("r", encoding="utf-8") as handle:
             return json.load(handle)
+
+    @property
+    def checkpoints_dir(self) -> Path:
+        """Directory holding ``best_validation.pt`` and ``final.pt``."""
+        return self._run_dir / "checkpoints"
+
+    def ensure_checkpoints_dir(self) -> Path:
+        """Create the checkpoints directory if needed and return it."""
+        self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        return self.checkpoints_dir
+
+    @property
+    def best_validation_checkpoint_path(self) -> Path:
+        return self.checkpoints_dir / "best_validation.pt"
+
+    @property
+    def final_checkpoint_path(self) -> Path:
+        return self.checkpoints_dir / "final.pt"
+
+    @property
+    def summary_path(self) -> Path:
+        return self._run_dir / "summary.json"
+
+    def write_summary(self, summary: dict[str, Any]) -> None:
+        """Write ``summary.json`` (JSON-safe) under the Training run directory."""
+        self.summary_path.write_text(
+            json.dumps(summary, indent=2, sort_keys=True, default=_json_default),
+            encoding="utf-8",
+        )
+
+    @property
+    def metrics_jsonl_path(self) -> Path:
+        return self._run_dir / "metrics.jsonl"
+
+    @property
+    def metrics_csv_path(self) -> Path:
+        return self._run_dir / "metrics.csv"
+
+    def append_metric_row(self, row: dict[str, Any]) -> None:
+        """Append one metrics row to ``metrics.jsonl`` and ``metrics.csv``.
+
+        The JSONL row is the full ``row`` mapping (nested ``dict`` values like
+        per-channel summaries are kept). The CSV row is a flattened projection:
+        nested mappings are expanded to ``parent.child`` columns (one level deep,
+        e.g. ``per_channel_relative_field_error.hx_real.median``), while lists
+        are dropped. The CSV header is written on first append from the union of
+        seen columns in insertion order.
+        """
+        jsonl_line = json.dumps(row, sort_keys=True, default=_json_default)
+        with self.metrics_jsonl_path.open("a", encoding="utf-8") as handle:
+            handle.write(jsonl_line + "\n")
+
+        flat = _flatten_row(row)
+        self._append_csv(flat)
+
+    def _append_csv(self, flat_row: dict[str, Any]) -> None:
+        path = self.metrics_csv_path
+        existing_columns = self._csv_columns()
+        # Add any new columns discovered this row, preserving insertion order.
+        new_columns = [c for c in flat_row if c not in existing_columns]
+        columns = existing_columns + new_columns
+        if new_columns or not path.exists():
+            # (Re)write the header. On the very first row this also creates the
+            # file; on later rows with new columns we rewrite header + body so
+            # every prior row keeps the full column set.
+            self._rewrite_csv_header(columns)
+        with path.open("a", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+            writer.writerow(flat_row)
+        self._set_csv_columns(columns)
+
+    def _csv_columns(self) -> list[str]:
+        return getattr(self, "_csv_fieldnames", [])
+
+    def _set_csv_columns(self, columns: list[str]) -> None:
+        self._csv_fieldnames = columns
+
+    def _rewrite_csv_header(self, columns: list[str]) -> None:
+        path = self.metrics_csv_path
+        if not path.exists():
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+                writer.writeheader()
+            return
+        # Preserve existing data rows while extending the header to new columns.
+        existing_lines = path.read_text(encoding="utf-8").splitlines()
+        data_lines = existing_lines[1:] if existing_lines else []
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+            writer.writeheader()
+            reader = csv.DictReader(data_lines, fieldnames=columns)
+            for row in reader:
+                writer.writerow(row)
 
     def _write_config_snapshots(self) -> None:
         # config_source.yaml: verbatim source config when available, else the

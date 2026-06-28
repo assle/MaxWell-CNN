@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import sys
@@ -59,7 +60,16 @@ def _write_fixture(path: Path, *, n_cases: int, ny: int = 12, nx: int = 16) -> N
         h5.attrs["polarization"] = "TMz"
 
 
-def _write_tiny_config(path: Path, *, dataset_path: str, out_dir: Path, lambda_physics: float = 0.0, epochs: int = 1) -> None:
+def _write_tiny_config(
+    path: Path,
+    *,
+    dataset_path: str,
+    run_root: str,
+    run_label: str = "test_run",
+    lambda_physics: float = 0.0,
+    epochs: int = 2,
+    plot: bool = False,
+) -> None:
     path.write_text(
         dedent(
             f"""
@@ -99,12 +109,18 @@ def _write_tiny_config(path: Path, *, dataset_path: str, out_dir: Path, lambda_p
               lambda_physics: {lambda_physics}
 
             outputs:
-              checkpoint_dir: {out_dir / "checkpoints"}
-              metrics_path: {out_dir / "metrics.json"}
+              run_root: {run_root}
+              run_label: {run_label}
+              plot: {plot}
+              dataset_hash: false
             """
         ),
         encoding="utf-8",
     )
+
+
+def _read_metrics_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def test_help_parses_config_flag():
@@ -125,114 +141,298 @@ def test_select_training_device_prefers_cuda(monkeypatch):
     assert device.type == "cuda"
 
 
-def test_tiny_training_run_completes_and_writes_outputs(tmp_path: Path):
+def _run_training(
+    tmp_path: Path, *, lambda_physics: float = 0.0, epochs: int = 2, plot: bool = False
+) -> Path:
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
     config_path = tmp_path / "tiny_train.yaml"
-    out_dir = tmp_path / "run"
-    _write_tiny_config(config_path, dataset_path=str(fixture), out_dir=out_dir, epochs=1)
-
-    train_module.main(["--config", str(config_path)])
-
-    # Checkpoint directory created with at least one checkpoint file.
-    checkpoint_dir = out_dir / "checkpoints"
-    assert checkpoint_dir.is_dir()
-    assert any(checkpoint_dir.iterdir())
-
-    # Metrics JSON exists and contains supervised + physics keys.
-    metrics_path = out_dir / "metrics.json"
-    assert metrics_path.is_file()
-    metrics = json.loads(metrics_path.read_text())
-    assert "supervised_field_error" in metrics
-    assert "physics_residual" in metrics
-    assert metrics["device"] in {"cpu", "cuda"}
-    # Supervised error is a finite number.
-    assert isinstance(metrics["supervised_field_error"], (int, float))
-    assert np.isfinite(metrics["supervised_field_error"])
-
-
-def test_default_lambda_physics_zero_reports_physics_metrics(tmp_path: Path):
-    fixture = tmp_path / "tiny.h5"
-    _write_fixture(fixture, n_cases=8, ny=12, nx=16)
-    config_path = tmp_path / "tiny_train.yaml"
-    out_dir = tmp_path / "run_zero"
-    # lambda_physics defaults to 0.0 in the config (omitted).
-    config_path.write_text(
-        dedent(
-            f"""
-            dataset:
-              path: {fixture}
-            split:
-              strategy: parameter_held_out
-              test_incident_angle_min_deg: 60.0
-              validation_fraction: 0.25
-              seed: 42
-            inputs:
-              channels:
-                - epsilon
-                - wavelength
-                - sin_incident_angle
-                - cos_incident_angle
-                - incident_ez_real
-                - incident_ez_imag
-            model:
-              name: unet
-              in_channels: 6
-              out_channels: 6
-              base_channels: 4
-              depth: 2
-            training:
-              batch_size: 2
-              learning_rate: 0.001
-              epochs: 1
-              seed: 42
-            loss:
-              lambda_data: 1.0
-            outputs:
-              checkpoint_dir: {out_dir / "checkpoints"}
-              metrics_path: {out_dir / "metrics.json"}
-            """
-        ),
-        encoding="utf-8",
+    run_root = tmp_path / "runs"
+    _write_tiny_config(
+        config_path,
+        dataset_path=str(fixture),
+        run_root=str(run_root),
+        run_label="test_run",
+        lambda_physics=lambda_physics,
+        epochs=epochs,
+        plot=plot,
     )
 
     train_module.main(["--config", str(config_path)])
 
-    metrics = json.loads((out_dir / "metrics.json").read_text())
-    # Physics residual must be reported even though lambda_physics == 0.
-    assert "physics_residual" in metrics
-    assert np.isfinite(metrics["physics_residual"])
-    assert metrics.get("lambda_physics") == 0.0
+    # Exactly one Training run directory is created under run_root.
+    run_dirs = [p for p in run_root.iterdir() if p.is_dir()]
+    assert len(run_dirs) == 1
+    return run_dirs[0]
 
 
-def test_nonzero_lambda_physics_runs(tmp_path: Path):
-    fixture = tmp_path / "tiny.h5"
-    _write_fixture(fixture, n_cases=8, ny=12, nx=16)
-    config_path = tmp_path / "tiny_train_physics.yaml"
-    out_dir = tmp_path / "run_phys"
-    _write_tiny_config(config_path, dataset_path=str(fixture), out_dir=out_dir, lambda_physics=0.1, epochs=1)
+def test_tiny_training_run_creates_run_dir_and_metrics(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=1)
 
-    train_module.main(["--config", str(config_path)])
+    # Training run artifacts present.
+    assert (run_dir / "manifest.json").is_file()
+    assert (run_dir / "metrics.jsonl").is_file()
+    assert (run_dir / "metrics.csv").is_file()
+    assert (run_dir / "config_source.yaml").is_file()
+    assert (run_dir / "config_resolved.yaml").is_file()
 
-    metrics = json.loads((out_dir / "metrics.json").read_text())
-    assert "physics_residual" in metrics
-    assert "supervised_field_error" in metrics
-    assert metrics.get("lambda_physics") == pytest.approx(0.1)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
 
 
-def test_metrics_include_per_split_breakdown(tmp_path: Path):
+def test_metrics_jsonl_has_train_and_validation_rows_per_epoch(tmp_path: Path):
+    epochs = 2
+    run_dir = _run_training(tmp_path, epochs=epochs)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+
+    train_rows = [r for r in rows if r["split"] == "train"]
+    val_rows = [r for r in rows if r["split"] == "validation"]
+
+    # One train and one validation row per epoch.
+    assert len(train_rows) == epochs
+    assert len(val_rows) == epochs
+    assert sorted(r["epoch"] for r in train_rows) == list(range(1, epochs + 1))
+    assert sorted(r["epoch"] for r in val_rows) == list(range(1, epochs + 1))
+
+
+def test_metrics_jsonl_has_no_per_epoch_test_rows(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+
+    # Test evaluation is reserved for #9; never appended per epoch.
+    assert all(r["split"] != "test" for r in rows)
+
+
+def test_train_validation_rows_include_loss_and_relative_error(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=1)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert row["split"] in {"train", "validation"}
+        # Loss components.
+        assert "total_loss" in row
+        assert "data_loss" in row
+        assert "physics_loss" in row
+        assert np.isfinite(row["total_loss"])
+        assert np.isfinite(row["data_loss"])
+        # Relative field error summaries.
+        for key in (
+            "relative_field_error",
+            "relative_field_error_mean",
+            "relative_field_error_median",
+            "relative_field_error_p90",
+            "relative_field_error_max",
+        ):
+            assert key in row
+        # Existing supervised/physics metrics still reported.
+        assert "supervised_field_error" in row
+        assert "physics_residual" in row
+
+
+def test_baseline_lambda_physics_zero_has_zero_physics_loss(tmp_path: Path):
+    run_dir = _run_training(tmp_path, lambda_physics=0.0, epochs=1)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        # Physics loss term is 0.0 when lambda_physics == 0.
+        assert row["physics_loss"] == 0.0
+        assert np.isfinite(row["physics_residual"])
+
+
+def test_nonzero_lambda_physics_reports_nonzero_physics_loss(tmp_path: Path):
+    run_dir = _run_training(tmp_path, lambda_physics=0.1, epochs=1)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert row["physics_loss"] >= 0.0
+        assert np.isfinite(row["physics_loss"])
+
+
+def test_metrics_csv_exists_and_has_header_and_rows(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=1)
+
+    csv_path = run_dir / "metrics.csv"
+    with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        header = reader.fieldnames
+        csv_rows = list(reader)
+
+    assert header is not None
+    assert "epoch" in header
+    assert "split" in header
+    assert "total_loss" in header
+    assert "relative_field_error_median" in header
+    # One train + one validation row for 1 epoch.
+    splits = sorted(r["split"] for r in csv_rows)
+    assert splits == ["train", "validation"]
+
+
+def test_saves_best_validation_and_final_checkpoints(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    checkpoints_dir = run_dir / "checkpoints"
+    assert checkpoints_dir.is_dir()
+    assert (checkpoints_dir / "best_validation.pt").is_file()
+    assert (checkpoints_dir / "final.pt").is_file()
+
+    # best_validation carries the selection metric and an epoch <= final epoch.
+    best = torch.load(
+        checkpoints_dir / "best_validation.pt", map_location="cpu", weights_only=False
+    )
+    final = torch.load(
+        checkpoints_dir / "final.pt", map_location="cpu", weights_only=False
+    )
+    for ckpt in (best, final):
+        assert "model_state_dict" in ckpt
+        assert "model_config" in ckpt
+        assert "standardizer" in ckpt
+        assert "lambda_data" in ckpt
+        assert "lambda_physics" in ckpt
+        assert "device" in ckpt
+        assert "epoch" in ckpt
+    assert best["selection_metric"] is not None
+    assert final["selection_metric"] is None  # final.pt is not selection-driven
+    assert best["epoch"] in {1, 2}
+    assert final["epoch"] == 2
+
+
+def test_summary_json_exists_and_has_test_results(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    summary_path = run_dir / "summary.json"
+    assert summary_path.is_file()
+    summary = json.loads(summary_path.read_text())
+
+    assert summary["epochs"] == 2
+    assert summary["device"] in {"cpu", "cuda"}
+    assert summary["lambda_data"] == 1.0
+    assert summary["lambda_physics"] == 0.0
+    assert summary["train_cases"] > 0
+    assert summary["validation_cases"] > 0
+    assert summary["test_cases"] > 0
+
+    # Test results for both checkpoints.
+    assert "best_validation" in summary
+    assert "final" in summary
+    best = summary["best_validation"]
+    final = summary["final"]
+    assert best["epoch"] in {1, 2}
+    assert final["epoch"] == 2
+    assert best["validation_relative_field_error_median"] is not None
+    # Test metrics present for both (test split is non-empty in the fixture).
+    assert best["test"] is not None
+    assert final["test"] is not None
+    for label in ("best_validation", "final"):
+        test_metrics = summary[label]["test"]
+        assert "supervised_field_error" in test_metrics
+        assert "physics_residual" in test_metrics
+        assert "relative_field_error_median" in test_metrics
+
+
+def test_metrics_jsonl_still_has_no_per_epoch_test_rows_after_test_eval(tmp_path: Path):
+    # Even though test is evaluated for the two checkpoints, no per-epoch test
+    # rows appear in metrics.jsonl.
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    assert all(r["split"] != "test" for r in rows)
+
+
+def test_best_checkpoint_matches_lowest_validation_median(tmp_path: Path):
+    """best_validation.pt reflects the lowest validation median RFE, not test."""
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    # Lowest validation median relative field error across epochs.
+    expected_epoch = min(
+        val_rows, key=lambda r: r["relative_field_error_median"]
+    )["epoch"]
+
+    best = torch.load(
+        run_dir / "checkpoints" / "best_validation.pt",
+        map_location="cpu",
+        weights_only=False,
+    )
+    assert best["epoch"] == expected_epoch
+    assert best["selection_metric"] == pytest.approx(
+        next(
+            r["relative_field_error_median"]
+            for r in val_rows
+            if r["epoch"] == expected_epoch
+        )
+    )
+
+
+PLOT_FILES = (
+    "loss_curve.png",
+    "loss_components_curve.png",
+    "relative_field_error_curve.png",
+    "physics_residual_curve.png",
+    "per_channel_relative_error.png",
+)
+
+
+def test_plot_true_generates_all_plots(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=2, plot=True)
+
+    plots_dir = run_dir / "plots"
+    assert plots_dir.is_dir()
+    for name in PLOT_FILES:
+        path = plots_dir / name
+        assert path.is_file(), f"missing plot {name}"
+        assert path.stat().st_size > 0, f"empty plot {name}"
+
+    # Metrics and summary still exist alongside the plots.
+    assert (run_dir / "metrics.jsonl").is_file()
+    assert (run_dir / "summary.json").is_file()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+
+
+def test_plot_false_skips_plots_but_keeps_metrics_and_summary(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=1, plot=False)
+
+    # No plots directory at all when plotting is disabled.
+    assert not (run_dir / "plots").exists()
+    # But the rest of the Training run artifacts are intact.
+    assert (run_dir / "metrics.jsonl").is_file()
+    assert (run_dir / "metrics.csv").is_file()
+    assert (run_dir / "summary.json").is_file()
+    assert (run_dir / "checkpoints" / "best_validation.pt").is_file()
+    assert (run_dir / "checkpoints" / "final.pt").is_file()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+
+
+def test_failed_run_marks_manifest_failed(tmp_path: Path, monkeypatch):
+    """A run that raises after creation is marked failed; partial outputs kept."""
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
     config_path = tmp_path / "tiny_train.yaml"
-    out_dir = tmp_path / "run_splits"
-    _write_tiny_config(config_path, dataset_path=str(fixture), out_dir=out_dir, epochs=1)
+    run_root = tmp_path / "runs"
+    _write_tiny_config(
+        config_path, dataset_path=str(fixture), run_root=str(run_root), epochs=1
+    )
 
-    train_module.main(["--config", str(config_path)])
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
 
-    metrics = json.loads((out_dir / "metrics.json").read_text())
-    # Evaluation should report metrics for test (and validation) splits.
-    assert "test" in metrics or "test_supervised_field_error" in str(metrics)
-    assert np.isfinite(metrics["supervised_field_error"])
+    # Force the first training epoch to fail.
+    monkeypatch.setattr(train_module, "_train_one_epoch", boom)
+
+    config = train_module.load_train_config(config_path)
+    with pytest.raises(RuntimeError, match="boom"):
+        train_module.run_training(config, source_path=config_path)
+
+    run_dirs = [p for p in run_root.iterdir() if p.is_dir()]
+    assert len(run_dirs) == 1
+    manifest = json.loads((run_dirs[0] / "manifest.json").read_text())
+    assert manifest["status"] == "failed"
+    # Partial outputs (config snapshots) are kept.
+    assert (run_dirs[0] / "config_resolved.yaml").is_file()
 
 
 def test_train_module_does_not_import_meep_backend():

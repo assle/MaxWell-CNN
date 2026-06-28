@@ -55,9 +55,45 @@ def combined_loss(
     ``prediction`` must be in raw FDTD scale for the physics term to be physically
     meaningful; de-standardize standardized model outputs first.
     """
+    total, _data, _physics = loss_components(
+        prediction,
+        target,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+        lambda_data=lambda_data,
+        lambda_physics=lambda_physics,
+    )
+    return total
+
+
+def loss_components(
+    prediction: torch.Tensor,
+    target: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+    lambda_data: float,
+    lambda_physics: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return ``(total_loss, data_loss, physics_loss)`` as separate scalars.
+
+    ``data_loss`` is the supervised MSE in the prediction/target space (standardized
+    space during training, matching the existing supervised baseline behaviour),
+    averaged over the batch. ``physics_loss`` is the mean Maxwell curl residual in
+    raw FDTD scale; it is ``0.0`` (a detached scalar) when ``lambda_physics == 0``
+    so the physics path is skipped entirely. ``total_loss`` is
+    ``lambda_data * data_loss + lambda_physics * physics_loss``.
+
+    The same formula is used for train and validation. Validation callers must
+    run this under ``torch.no_grad()`` so there is no backward pass.
+    """
     data_term = supervised_field_loss(prediction, target)
     if lambda_physics == 0.0:
-        return lambda_data * data_term
+        zero = torch.zeros((), dtype=data_term.dtype, device=data_term.device)
+        total = lambda_data * data_term
+        return total, data_term.detach(), zero
 
     physics_term = maxwell_curl_residual(
         prediction,
@@ -68,4 +104,5 @@ def combined_loss(
     # maxwell_curl_residual returns a per-batch [B] tensor; average to a scalar
     # so it composes with the scalar supervised term.
     physics_term = physics_term.mean()
-    return lambda_data * data_term + lambda_physics * physics_term
+    total = lambda_data * data_term + lambda_physics * physics_term
+    return total, data_term.detach(), physics_term.detach()

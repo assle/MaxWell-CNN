@@ -6,12 +6,20 @@ Usage::
 
 Loads a training config, builds a parameter-held-out train/validation/test split
 from the HDF5 dataset, fits training-side field-channel standardization on the
-train split, trains a U-Net surrogate, and writes a checkpoint plus a metrics
-JSON that reports both the supervised field error and the Maxwell curl residual.
+train split, trains a U-Net surrogate, and records per-epoch train/validation
+metrics under a unique Training run directory (ADR-0006).
 
 The first run is a supervised baseline by default (``lambda_physics = 0``); a
 nonzero ``lambda_physics`` adds the full-domain Maxwell curl residual to the
-loss. Evaluation always reports the physics residual, even for the baseline.
+loss. Every epoch evaluates the train and validation splits (no gradient updates)
+and appends one train row and one validation row to ``metrics.jsonl`` and
+``metrics.csv``. The best checkpoint is selected by the lowest validation
+``relative_field_error_median`` and saved as ``best_validation.pt``; the final
+model is saved as ``final.pt``. After training, the test split is evaluated
+**only** for ``best_validation.pt`` and ``final.pt`` (test never drives model
+selection and is never evaluated per epoch), and the results are written to
+``summary.json``. When ``outputs.plot`` is true, paper-friendly plots are
+generated once from the persisted ``metrics.jsonl`` and ``summary.json``.
 
 No distributed training, hyperparameter search, experiment tracking, resume, or
 masked residual. This module must not import the Meep backend (ADR-0005).
@@ -19,11 +27,10 @@ masked residual. This module must not import the Meep backend (ADR-0005).
 from __future__ import annotations
 
 import argparse
-import json
 import random
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import torch
@@ -31,8 +38,10 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from maxwell_train.config import TrainConfig, load_train_config
 from maxwell_train.dataset import HDF5FieldDataset
+from maxwell_train.experiment import TrainingRun
 from maxwell_train.input_channels import build_input_channels
-from maxwell_train.metrics import evaluate_split, summarize_metrics
+from maxwell_train.losses import loss_components
+from maxwell_train.metrics import evaluate_split
 from maxwell_train.models.unet import UNet
 from maxwell_train.physics import maxwell_curl_residual
 from maxwell_train.standardization import FieldChannelStandardizer
@@ -88,47 +97,6 @@ def _materialize_split(
     )
 
 
-def _evaluate(
-    model: torch.nn.Module,
-    loader: DataLoader,
-    standardizer: FieldChannelStandardizer,
-    *,
-    wavelength_um: float,
-    resolution: int,
-    lambda_data: float,
-    lambda_physics: float,
-    device: torch.device,
-) -> dict[str, float]:
-    """Evaluate a split: de-standardize predictions and compute metrics.
-
-    Metrics are reported in raw FDTD scale.
-    """
-    model.eval()
-    preds, targets, epsilons = [], [], []
-    with torch.no_grad():
-        for inputs, fields_std, epsilon in loader:
-            inputs = inputs.to(device)
-            fields_std = fields_std.to(device)
-            pred_std = model(inputs)
-            # De-standardize predictions and targets back to raw scale for
-            # physically meaningful supervised error and curl residual.
-            pred_raw = _destandardize(pred_std, standardizer)
-            target_raw = _destandardize(fields_std, standardizer)
-            preds.append(pred_raw.cpu())
-            targets.append(target_raw.cpu())
-            epsilons.append(epsilon.cpu())
-    predictions = torch.cat(preds, dim=0)
-    targets_all = torch.cat(targets, dim=0)
-    epsilon_all = torch.cat(epsilons, dim=0)[:, 0]  # [N, Ny, Nx]
-    return evaluate_split(
-        predictions,
-        targets_all,
-        epsilon=epsilon_all,
-        wavelength_um=wavelength_um,
-        resolution=resolution,
-    )
-
-
 def _destandardize(fields: torch.Tensor, standardizer: FieldChannelStandardizer) -> torch.Tensor:
     """Inverse-transform a torch tensor back to raw FDTD scale, differentiably.
 
@@ -148,17 +116,96 @@ def _destandardize(fields: torch.Tensor, standardizer: FieldChannelStandardizer)
     return fields * std + mean
 
 
+def _collect_predictions(
+    model: torch.nn.Module,
+    loader: DataLoader,
+    standardizer: FieldChannelStandardizer,
+    *,
+    device: torch.device,
+    compute_loss: bool,
+    lambda_data: float,
+    lambda_physics: float,
+    wavelength_um: float,
+    resolution: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, float]]:
+    """Run one split through the model without gradient updates.
+
+    Returns de-standardized raw-scale ``(predictions, targets, epsilon[N,Ny,Nx])``
+    plus a dict of mean loss components for the split
+    (``total_loss``/``data_loss``/``physics_loss``). When ``compute_loss`` is
+    False the loss dict is empty.
+    """
+    model.eval()
+    preds, targets_raw, epsilons, loss_sums = [], [], [], []
+    loss_counts = 0
+    total_loss_sum = 0.0
+    data_loss_sum = 0.0
+    physics_loss_sum = 0.0
+    with torch.no_grad():
+        for inputs, fields_std, epsilon in loader:
+            inputs = inputs.to(device)
+            fields_std = fields_std.to(device)
+            epsilon_dev = epsilon.to(device)
+            pred_std = model(inputs)
+            pred_raw = _destandardize(pred_std, standardizer)
+            target_raw = _destandardize(fields_std, standardizer)
+            preds.append(pred_raw.cpu())
+            targets_raw.append(target_raw.cpu())
+            epsilons.append(epsilon.cpu())
+            if compute_loss:
+                total, data, physics = loss_components(
+                    pred_std,
+                    fields_std,
+                    epsilon=epsilon_dev[:, 0],
+                    wavelength_um=wavelength_um,
+                    resolution=resolution,
+                    lambda_data=lambda_data,
+                    lambda_physics=lambda_physics,
+                )
+                total_loss_sum += float(total.detach())
+                data_loss_sum += float(data.detach())
+                physics_loss_sum += float(physics.detach())
+                loss_counts += 1
+    predictions = torch.cat(preds, dim=0)
+    targets_all = torch.cat(targets_raw, dim=0)
+    epsilon_all = torch.cat(epsilons, dim=0)[:, 0]  # [N, Ny, Nx]
+    loss_metrics: dict[str, float] = {}
+    if compute_loss and loss_counts > 0:
+        loss_metrics = {
+            "total_loss": total_loss_sum / loss_counts,
+            "data_loss": data_loss_sum / loss_counts,
+            "physics_loss": physics_loss_sum / loss_counts,
+        }
+    return predictions, targets_all, epsilon_all, loss_metrics
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     config = load_train_config(args.config)
-    run_training(config)
+    run_training(config, source_path=args.config)
 
 
-def run_training(config: TrainConfig) -> None:
+def run_training(config: TrainConfig, *, source_path: str | Path | None = None) -> None:
     set_seed(config.training.seed)
     device = _select_training_device()
     print(f"Using training device: {device}")
 
+    run = TrainingRun.create(config, source_path=source_path)
+    print(f"Training run directory: {run.run_dir}")
+    try:
+        _train(config, run, device=device)
+        if config.outputs.plot:
+            from maxwell_train.plots import generate_run_plots
+
+            generate_run_plots(run.run_dir)
+            print(f"Wrote plots: {run.run_dir / 'plots'}")
+    except Exception:
+        run.mark_failed()
+        raise
+    run.mark_completed()
+
+
+def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> None:
     channels = list(config.inputs.channels)
 
     with HDF5FieldDataset(config.dataset.path) as dataset:
@@ -209,86 +256,305 @@ def run_training(config: TrainConfig) -> None:
     ).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.training.learning_rate)
 
-    for _epoch in range(config.training.epochs):
-        model.train()
-        for inputs, targets_std, epsilon in train_loader:
-            inputs = inputs.to(device)
-            targets_std = targets_std.to(device)
-            epsilon = epsilon.to(device)
-            optimizer.zero_grad()
-            pred_std = model(inputs)
+    run.ensure_checkpoints_dir()
+    best_metric: float | None = None
+    best_epoch: int | None = None
 
-            # Supervised term: MSE in standardized space (consistent regardless of
-            # lambda_physics). The physics term needs raw-scale predictions, so it
-            # is added separately only when lambda_physics > 0 (skipped otherwise,
-            # keeping the baseline path cheap and grad-clean).
-            loss = config.loss.lambda_data * torch.mean((pred_std - targets_std) ** 2)
-            if config.loss.lambda_physics != 0.0:
-                pred_raw = _destandardize(pred_std, standardizer)
-                physics_term = maxwell_curl_residual(
-                    pred_raw,
-                    epsilon=epsilon[:, 0],
-                    wavelength_um=wavelength_um,
-                    resolution=resolution,
-                ).mean()
-                loss = loss + config.loss.lambda_physics * physics_term
-            loss.backward()
-            optimizer.step()
+    for epoch in range(1, config.training.epochs + 1):
+        _train_one_epoch(
+            model,
+            train_loader,
+            optimizer=optimizer,
+            standardizer=standardizer,
+            config=config,
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+            device=device,
+        )
 
-    # Save a checkpoint (final model) in the configured directory.
-    checkpoint_dir = Path(config.outputs.checkpoint_dir)
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = checkpoint_dir / "model.pt"
-    torch.save(
-        {
-            "model_state_dict": model.state_dict(),
-            "model_config": {
-                "in_channels": config.model.in_channels,
-                "out_channels": config.model.out_channels,
-                "base_channels": config.model.base_channels,
-                "depth": config.model.depth,
-            },
-            "standardizer": standardizer.to_dict(),
-            "lambda_data": config.loss.lambda_data,
-            "lambda_physics": config.loss.lambda_physics,
-            "device": str(device),
-        },
-        checkpoint_path,
+        # Evaluate train and validation splits without gradient updates; append
+        # one row per split. Test is never evaluated per epoch.
+        train_row = _evaluate_split_row(
+            model,
+            train_loader,
+            standardizer=standardizer,
+            config=config,
+            epoch=epoch,
+            split="train",
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+            device=device,
+        )
+        run.append_metric_row(train_row)
+
+        if val_loader is not None:
+            val_row = _evaluate_split_row(
+                model,
+                val_loader,
+                standardizer=standardizer,
+                config=config,
+                epoch=epoch,
+                split="validation",
+                wavelength_um=wavelength_um,
+                resolution=resolution,
+                device=device,
+            )
+            run.append_metric_row(val_row)
+
+            # Select best checkpoint by lowest validation median relative field
+            # error (never test metrics). Save on improvement.
+            val_metric = val_row["relative_field_error_median"]
+            if val_metric is not None and (best_metric is None or val_metric < best_metric):
+                best_metric = val_metric
+                best_epoch = epoch
+                _save_checkpoint(
+                    run.best_validation_checkpoint_path,
+                    model=model,
+                    config=config,
+                    standardizer=standardizer,
+                    device=device,
+                    epoch=epoch,
+                    selection_metric=val_metric,
+                )
+        print(f"epoch {epoch}/{config.training.epochs}: wrote train/validation metrics")
+
+    # Always save the final model. No periodic epoch_N checkpoints.
+    final_epoch = config.training.epochs
+    _save_checkpoint(
+        run.final_checkpoint_path,
+        model=model,
+        config=config,
+        standardizer=standardizer,
+        device=device,
+        epoch=final_epoch,
+        selection_metric=None,
+    )
+    print(f"Wrote metrics: {run.metrics_jsonl_path}")
+
+    # Evaluate the test split only for best_validation.pt and final.pt. The best
+    # checkpoint is loaded from disk so it reflects the saved state.
+    best_test_metrics = _evaluate_test_checkpoint(
+        run.best_validation_checkpoint_path,
+        test_loader,
+        standardizer=standardizer,
+        config=config,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+        device=device,
+    ) if run.best_validation_checkpoint_path.exists() else None
+
+    final_test_metrics = _evaluate_test_checkpoint(
+        run.final_checkpoint_path,
+        test_loader,
+        standardizer=standardizer,
+        config=config,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+        device=device,
     )
 
-    # Evaluate. Physics residual is always reported, even for the baseline.
-    split_metrics: dict[str, dict[str, float]] = {}
-    if val_loader is not None:
-        split_metrics["validation"] = _evaluate(
-            model, val_loader, standardizer,
-            wavelength_um=wavelength_um, resolution=resolution,
-            lambda_data=config.loss.lambda_data, lambda_physics=config.loss.lambda_physics,
-            device=device,
-        )
-    if test_loader is not None:
-        split_metrics["test"] = _evaluate(
-            model, test_loader, standardizer,
-            wavelength_um=wavelength_um, resolution=resolution,
-            lambda_data=config.loss.lambda_data, lambda_physics=config.loss.lambda_physics,
-            device=device,
-        )
+    summary = {
+        "epochs": config.training.epochs,
+        "device": str(device),
+        "lambda_data": config.loss.lambda_data,
+        "lambda_physics": config.loss.lambda_physics,
+        "train_cases": int(len(split.train)),
+        "validation_cases": int(len(split.validation)),
+        "test_cases": int(len(split.test)),
+        "best_validation": {
+            "epoch": best_epoch,
+            "validation_relative_field_error_median": best_metric,
+            "test": best_test_metrics,
+        },
+        "final": {
+            "epoch": final_epoch,
+            "test": final_test_metrics,
+        },
+    }
+    run.write_summary(summary)
+    print(f"Wrote summary: {run.summary_path}")
 
-    metrics = summarize_metrics(
-        split_metrics,
+
+def _train_one_epoch(
+    model: torch.nn.Module,
+    train_loader: DataLoader,
+    *,
+    optimizer: torch.optim.Optimizer,
+    standardizer: FieldChannelStandardizer,
+    config: TrainConfig,
+    wavelength_um: float,
+    resolution: int,
+    device: torch.device,
+) -> None:
+    """One gradient descent epoch over the train split."""
+    model.train()
+    for inputs, targets_std, epsilon in train_loader:
+        inputs = inputs.to(device)
+        targets_std = targets_std.to(device)
+        epsilon = epsilon.to(device)
+        optimizer.zero_grad()
+        pred_std = model(inputs)
+
+        # Supervised term: MSE in standardized space (consistent regardless of
+        # lambda_physics). The physics term needs raw-scale predictions, so it
+        # is added separately only when lambda_physics > 0 (skipped otherwise,
+        # keeping the baseline path cheap and grad-clean).
+        loss = config.loss.lambda_data * torch.mean((pred_std - targets_std) ** 2)
+        if config.loss.lambda_physics != 0.0:
+            pred_raw = _destandardize(pred_std, standardizer)
+            physics_term = maxwell_curl_residual(
+                pred_raw,
+                epsilon=epsilon[:, 0],
+                wavelength_um=wavelength_um,
+                resolution=resolution,
+            ).mean()
+            loss = loss + config.loss.lambda_physics * physics_term
+        loss.backward()
+        optimizer.step()
+
+
+def _evaluate_split_row(
+    model: torch.nn.Module,
+    loader: DataLoader,
+    *,
+    standardizer: FieldChannelStandardizer,
+    config: TrainConfig,
+    epoch: int,
+    split: str,
+    wavelength_um: float,
+    resolution: int,
+    device: torch.device,
+) -> dict[str, Any]:
+    """Evaluate one split and build a metrics row for ``metrics.jsonl``/csv.
+
+    Computes loss components (no backward pass) and split-level field metrics on
+    de-standardized raw-scale predictions and targets.
+    """
+    predictions, targets, epsilon, loss_metrics = _collect_predictions(
+        model,
+        loader,
+        standardizer,
+        device=device,
+        compute_loss=True,
         lambda_data=config.loss.lambda_data,
         lambda_physics=config.loss.lambda_physics,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
     )
-    metrics["epochs"] = config.training.epochs
-    metrics["train_cases"] = int(len(split.train))
-    metrics["validation_cases"] = int(len(split.validation))
-    metrics["test_cases"] = int(len(split.test))
-    metrics["device"] = str(device)
+    field_metrics = evaluate_split(
+        predictions,
+        targets,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
+    return {
+        "epoch": epoch,
+        "split": split,
+        **loss_metrics,
+        **field_metrics,
+    }
 
-    metrics_path = Path(config.outputs.metrics_path)
-    metrics_path.parent.mkdir(parents=True, exist_ok=True)
-    metrics_path.write_text(json.dumps(metrics, indent=2, sort_keys=True), encoding="utf-8")
-    print(f"Wrote checkpoint: {checkpoint_path}")
-    print(f"Wrote metrics: {metrics_path}")
+
+def _save_checkpoint(
+    path: Path,
+    *,
+    model: torch.nn.Module,
+    config: TrainConfig,
+    standardizer: FieldChannelStandardizer,
+    device: torch.device,
+    epoch: int,
+    selection_metric: float | None,
+) -> None:
+    """Save a checkpoint payload rich enough to reload and evaluate.
+
+    ``selection_metric`` is the validation ``relative_field_error_median`` used
+    to pick ``best_validation.pt`` (``None`` for ``final.pt``). State dicts are
+    stored on CPU so checkpoints load on any device.
+    """
+    payload = {
+        "model_state_dict": _to_cpu_state_dict(model.state_dict()),
+        "model_config": {
+            "in_channels": config.model.in_channels,
+            "out_channels": config.model.out_channels,
+            "base_channels": config.model.base_channels,
+            "depth": config.model.depth,
+        },
+        "standardizer": standardizer.to_dict(),
+        "lambda_data": config.loss.lambda_data,
+        "lambda_physics": config.loss.lambda_physics,
+        "device": str(device),
+        "epoch": epoch,
+        "selection_metric": selection_metric,
+    }
+    torch.save(payload, path)
+
+
+def _to_cpu_state_dict(state_dict: dict[str, Any]) -> dict[str, Any]:
+    """Move every tensor in a state dict to CPU so checkpoints are device-portable."""
+    return {key: tensor.detach().cpu() for key, tensor in state_dict.items()}
+
+
+def _load_model_from_checkpoint(
+    path: Path,
+    config: TrainConfig,
+    *,
+    device: torch.device,
+) -> torch.nn.Module:
+    """Rebuild and load a U-Net from a saved checkpoint."""
+    checkpoint = torch.load(path, map_location=device, weights_only=False)
+    model = UNet(
+        in_channels=checkpoint["model_config"]["in_channels"],
+        out_channels=checkpoint["model_config"]["out_channels"],
+        base_channels=checkpoint["model_config"]["base_channels"],
+        depth=checkpoint["model_config"]["depth"],
+    ).to(device)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return model
+
+
+def _evaluate_test_checkpoint(
+    path: Path,
+    test_loader: DataLoader | None,
+    *,
+    standardizer: FieldChannelStandardizer,
+    config: TrainConfig,
+    wavelength_um: float,
+    resolution: int,
+    device: torch.device,
+) -> dict[str, Any] | None:
+    """Evaluate the test split for one saved checkpoint.
+
+    Returns ``None`` when there is no test split. Computes loss components (no
+    backward pass) and split-level field metrics on de-standardized raw-scale
+    predictions and targets.
+    """
+    if test_loader is None:
+        return None
+    model = _load_model_from_checkpoint(path, config, device=device)
+    predictions, targets, epsilon, loss_metrics = _collect_predictions(
+        model,
+        test_loader,
+        standardizer,
+        device=device,
+        compute_loss=True,
+        lambda_data=config.loss.lambda_data,
+        lambda_physics=config.loss.lambda_physics,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
+    field_metrics = evaluate_split(
+        predictions,
+        targets,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
+    return {
+        **loss_metrics,
+        **field_metrics,
+    }
 
 
 if __name__ == "__main__":
