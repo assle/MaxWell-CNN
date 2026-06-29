@@ -25,6 +25,10 @@ SUPPORTED_INPUT_CHANNELS = {
     "cos_incident_angle",
     "incident_ez_real",
     "incident_ez_imag",
+    "incident_hx_real",
+    "incident_hx_imag",
+    "incident_hy_real",
+    "incident_hy_imag",
 }
 
 # First-version model vocabulary. FNO/transformer/paper architectures are a

@@ -10,6 +10,7 @@ from maxwell_train.dataset import DatasetRow
 from maxwell_train.input_channels import (
     SUPPORTED_INPUT_CHANNELS,
     build_input_channels,
+    incident_field_prior,
     incident_ez_prior,
     monitor_grid,
 )
@@ -60,6 +61,10 @@ def test_supported_input_channels_vocabulary():
         "cos_incident_angle",
         "incident_ez_real",
         "incident_ez_imag",
+        "incident_hx_real",
+        "incident_hx_imag",
+        "incident_hy_real",
+        "incident_hy_imag",
     }
 
 
@@ -72,11 +77,15 @@ def test_build_input_channels_shape_and_order():
         "cos_incident_angle",
         "incident_ez_real",
         "incident_ez_imag",
+        "incident_hx_real",
+        "incident_hx_imag",
+        "incident_hy_real",
+        "incident_hy_imag",
     ]
 
     tensor = build_input_channels(row, channels=channels)
 
-    assert tensor.shape == (6, 6, 8)
+    assert tensor.shape == (10, 6, 8)
     assert tensor.dtype == np.float32
 
 
@@ -219,6 +228,49 @@ def test_incident_ez_channels_match_prior():
 
     np.testing.assert_allclose(tensor[0], real_map, atol=1e-6)
     np.testing.assert_allclose(tensor[1], imag_map, atol=1e-6)
+
+
+def test_incident_field_prior_derives_h_from_ez_for_tmz_plane_wave():
+    row = _make_row(
+        ny=20,
+        nx=30,
+        wavelength_um=1.0,
+        incident_angle_deg=30.0,
+        resolution=10,
+        source_position_x_um=-4.5,
+    )
+
+    priors = incident_field_prior(row)
+    ez = priors["incident_ez_real"] + 1j * priors["incident_ez_imag"]
+    hx = priors["incident_hx_real"] + 1j * priors["incident_hx_imag"]
+    hy = priors["incident_hy_real"] + 1j * priors["incident_hy_imag"]
+
+    theta = math.radians(30.0)
+    np.testing.assert_allclose(hx, math.sin(theta) * ez, atol=1e-6)
+    np.testing.assert_allclose(hy, -math.cos(theta) * ez, atol=1e-6)
+
+
+def test_incident_h_channels_match_prior():
+    row = _make_row(
+        ny=20,
+        nx=30,
+        wavelength_um=1.0,
+        incident_angle_deg=45.0,
+        resolution=10,
+        source_position_x_um=-4.5,
+    )
+
+    channels = [
+        "incident_hx_real",
+        "incident_hx_imag",
+        "incident_hy_real",
+        "incident_hy_imag",
+    ]
+    tensor = build_input_channels(row, channels=channels)
+    priors = incident_field_prior(row)
+
+    for index, channel in enumerate(channels):
+        np.testing.assert_allclose(tensor[index], priors[channel], atol=1e-6)
 
 
 def test_build_input_channels_rejects_unsupported_channel():

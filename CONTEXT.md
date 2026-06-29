@@ -69,8 +69,8 @@ The training-side representation that derives `sin(angle)` and `cos(angle)` maps
 _Avoid_: Raw angle map, rotation feature
 
 **Incident field prior**:
-The training-side input representation of the background incident `Ez` plane wave, aligned to the same monitor region as the epsilon map and field data. 中文：训练侧输入中表示背景入射 `Ez` 平面波的先验通道，与介电常数图和场数据使用同一个监视区域。
-_Avoid_: Incident label, scattered-field target, full incident H/E bundle
+The training-side input representation of the background incident plane wave's known field components, aligned to the same monitor region as the epsilon map and field data. 中文：训练侧输入中表示背景入射平面波已知场分量的先验通道，与介电常数图和场数据使用同一个监视区域。
+_Avoid_: Incident label, scattered-field target, learned field correction
 
 **Source plane**:
 The planar continuous-wave source location for a simulation case, positioned inside the non-PML physical domain and to the left of the lens for the fixed `+x` main propagation direction. 中文：单个仿真样本中的连续波平面源位置；在第一版 `+x` 主传播方向下，它必须位于非 PML 物理区域内并位于透镜左侧。

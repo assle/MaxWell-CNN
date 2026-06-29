@@ -10,7 +10,7 @@ from maxwell_train.config import (
     SUPPORTED_MODEL_NAMES,
 )
 
-TRAIN_CONFIG = Path("configs/train_unet_v1.yaml")
+TRAIN_CONFIG = Path("configs/train_unet_lphys_0.yaml")
 
 
 def test_loads_train_unet_v1_config():
@@ -48,7 +48,7 @@ def test_loads_train_unet_v1_config():
     assert config.loss.lambda_physics == 0.0
 
     assert config.outputs.run_root == "runs"
-    assert config.outputs.run_label == "supervised_baseline"
+    assert config.outputs.run_label == "supervised_baseline_lphys0"
     assert config.outputs.plot is True
     assert config.outputs.dataset_hash is True
 
@@ -528,6 +528,10 @@ def test_supported_channel_and_model_vocabularies():
         "cos_incident_angle",
         "incident_ez_real",
         "incident_ez_imag",
+        "incident_hx_real",
+        "incident_hx_imag",
+        "incident_hy_real",
+        "incident_hy_imag",
     }
     assert SUPPORTED_MODEL_NAMES == {"unet"}
 

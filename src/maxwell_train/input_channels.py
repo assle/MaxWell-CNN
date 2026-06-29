@@ -3,7 +3,7 @@
 Builds a ``[C, Ny, Nx]`` input tensor per simulation case from the raw HDF5 row.
 The channel set is fixed for the first version (CONTEXT.md: incident-angle input
 encoding, incident field prior): epsilon, wavelength, sin/cos incident-angle
-constant maps, and the incident ``Ez`` plane-wave prior (real + imaginary).
+constant maps, and optional incident plane-wave ``Ez``/``Hx``/``Hy`` priors.
 
 All quantities stay in the FDTD dataset's normalized training units
 (CONTEXT.md: Normalized training units): micrometre coordinates, Meep-style
@@ -27,6 +27,10 @@ SUPPORTED_INPUT_CHANNELS = {
     "cos_incident_angle",
     "incident_ez_real",
     "incident_ez_imag",
+    "incident_hx_real",
+    "incident_hx_imag",
+    "incident_hy_real",
+    "incident_hy_imag",
 }
 
 
@@ -91,6 +95,32 @@ def incident_ez_prior(row: DatasetRow) -> tuple[np.ndarray, np.ndarray]:
     return np.ascontiguousarray(ez.real, dtype=np.float32), np.ascontiguousarray(ez.imag, dtype=np.float32)
 
 
+def incident_field_prior(row: DatasetRow) -> dict[str, np.ndarray]:
+    """Background incident TMz plane-wave priors for ``Ez``, ``Hx``, and ``Hy``.
+
+    Uses the same ``exp(-i omega t)`` convention as the Maxwell curl residual:
+
+        Hx_inc =  sin(theta) * Ez_inc
+        Hy_inc = -cos(theta) * Ez_inc
+
+    in background air where ``epsilon_air = 1`` and ``mu = 1``. Returned maps
+    are real-valued float32 arrays aligned to the exported monitor grid.
+    """
+    ez_real, ez_imag = incident_ez_prior(row)
+    ez = ez_real.astype(np.complex64) + 1j * ez_imag.astype(np.complex64)
+    theta = math.radians(row.incident_angle_deg)
+    hx = math.sin(theta) * ez
+    hy = -math.cos(theta) * ez
+    return {
+        "incident_ez_real": np.ascontiguousarray(ez.real, dtype=np.float32),
+        "incident_ez_imag": np.ascontiguousarray(ez.imag, dtype=np.float32),
+        "incident_hx_real": np.ascontiguousarray(hx.real, dtype=np.float32),
+        "incident_hx_imag": np.ascontiguousarray(hx.imag, dtype=np.float32),
+        "incident_hy_real": np.ascontiguousarray(hy.real, dtype=np.float32),
+        "incident_hy_imag": np.ascontiguousarray(hy.imag, dtype=np.float32),
+    }
+
+
 def _broadcast_constant(value: float, shape: tuple[int, int]) -> np.ndarray:
     return np.full(shape, value, dtype=np.float32)
 
@@ -103,6 +133,7 @@ def build_input_channels(row: DatasetRow, *, channels: Iterable[str]) -> np.ndar
         raise ValueError(f"unsupported input channel(s): {sorted(unsupported)}")
 
     shape = row.epsilon.shape  # (Ny, Nx)
+    prior_maps: dict[str, np.ndarray] | None = None
     layers: list[np.ndarray] = []
     for name in channel_list:
         if name == "epsilon":
@@ -113,12 +144,10 @@ def build_input_channels(row: DatasetRow, *, channels: Iterable[str]) -> np.ndar
             layers.append(_broadcast_constant(math.sin(math.radians(row.incident_angle_deg)), shape))
         elif name == "cos_incident_angle":
             layers.append(_broadcast_constant(math.cos(math.radians(row.incident_angle_deg)), shape))
-        elif name == "incident_ez_real":
-            real, _ = incident_ez_prior(row)
-            layers.append(real)
-        elif name == "incident_ez_imag":
-            _, imag = incident_ez_prior(row)
-            layers.append(imag)
+        elif name.startswith("incident_"):
+            if prior_maps is None:
+                prior_maps = incident_field_prior(row)
+            layers.append(prior_maps[name])
         else:  # pragma: no cover - guarded above
             raise ValueError(f"unsupported input channel: {name!r}")
 
