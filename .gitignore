@@ -6,7 +6,6 @@ __pycache__/
 
 data/
 artifacts/
-runs/
 *.h5
 *.pt
 *.pth
