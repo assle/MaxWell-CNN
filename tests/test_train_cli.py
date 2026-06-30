@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent as textwrap_indent
 
 import h5py
 import numpy as np
@@ -69,10 +69,23 @@ def _write_tiny_config(
     lambda_physics: float = 0.0,
     epochs: int = 2,
     plot: bool = False,
+    masked_residual_metrics: bool = False,
 ) -> None:
-    path.write_text(
-        dedent(
-            f"""
+    loss_lines = f"lambda_data: 1.0\nlambda_physics: {lambda_physics}"
+    metrics_block = ""
+    if masked_residual_metrics:
+        metrics_lines = dedent(
+            """
+            masked_physics_residual:
+              enabled: true
+              edge_exclusion_um: 0.0
+              source_exclusion_um: 0.0
+              interface_exclusion_um: 0.0
+            """
+        ).strip()
+        metrics_block = "\nmetrics:\n" + textwrap_indent(metrics_lines, "  ") + "\n"
+    text = dedent(
+        f"""
             dataset:
               path: {dataset_path}
 
@@ -105,8 +118,8 @@ def _write_tiny_config(
               seed: 42
 
             loss:
-              lambda_data: 1.0
-              lambda_physics: {lambda_physics}
+            __LOSS_BLOCK__
+            __METRICS_BLOCK__
 
             outputs:
               run_root: {run_root}
@@ -114,9 +127,10 @@ def _write_tiny_config(
               plot: {plot}
               dataset_hash: false
             """
-        ),
-        encoding="utf-8",
     )
+    text = text.replace("__LOSS_BLOCK__", textwrap_indent(loss_lines, "  "))
+    text = text.replace("__METRICS_BLOCK__", metrics_block.rstrip())
+    path.write_text(text, encoding="utf-8")
 
 
 def _read_metrics_jsonl(path: Path) -> list[dict]:
@@ -142,7 +156,12 @@ def test_select_training_device_prefers_cuda(monkeypatch):
 
 
 def _run_training(
-    tmp_path: Path, *, lambda_physics: float = 0.0, epochs: int = 2, plot: bool = False
+    tmp_path: Path,
+    *,
+    lambda_physics: float = 0.0,
+    epochs: int = 2,
+    plot: bool = False,
+    masked_residual_metrics: bool = False,
 ) -> Path:
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
@@ -156,6 +175,7 @@ def _run_training(
         lambda_physics=lambda_physics,
         epochs=epochs,
         plot=plot,
+        masked_residual_metrics=masked_residual_metrics,
     )
 
     train_module.main(["--config", str(config_path)])
@@ -329,6 +349,44 @@ def test_summary_json_exists_and_has_test_results(tmp_path: Path):
         assert "supervised_field_error" in test_metrics
         assert "physics_residual" in test_metrics
         assert "relative_field_error_median" in test_metrics
+
+
+def test_masked_residual_metrics_are_reported_for_train_validation_and_test(tmp_path: Path):
+    run_dir = _run_training(tmp_path, epochs=2, masked_residual_metrics=True)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert row["split"] in {"train", "validation"}
+        assert "masked_pred_residual" in row
+        assert "masked_target_residual" in row
+        assert "masked_residual_ratio" not in row
+        assert "masked_residual_pass" not in row
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    for label in ("best_validation", "final"):
+        test_metrics = summary[label]["test"]
+        assert "masked_pred_residual" in test_metrics
+        assert "masked_target_residual" in test_metrics
+        assert "masked_residual_ratio" not in test_metrics
+        assert "masked_residual_pass" not in test_metrics
+
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    expected_epoch = min(
+        val_rows, key=lambda r: r["relative_field_error_median"]
+    )["epoch"]
+    best = torch.load(
+        run_dir / "checkpoints" / "best_validation.pt",
+        map_location="cpu",
+        weights_only=False,
+    )
+    assert best["epoch"] == expected_epoch
+    assert best["selection_metric"] == pytest.approx(
+        next(
+            r["relative_field_error_median"]
+            for r in val_rows
+            if r["epoch"] == expected_epoch
+        )
+    )
 
 
 def test_metrics_jsonl_still_has_no_per_epoch_test_rows_after_test_eval(tmp_path: Path):

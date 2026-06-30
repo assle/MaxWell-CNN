@@ -163,6 +163,31 @@ def test_evaluate_split_keeps_existing_metrics_and_adds_relative_error():
     assert list(metrics["per_channel_relative_field_error"].keys()) == list(FIELD_COMPONENT_ORDER)
 
 
+def test_evaluate_split_adds_masked_prediction_and_target_residuals_when_masked():
+    pred = torch.stack([_case(ny=6, nx=7, seed=1), _case(ny=6, nx=7, seed=3)], dim=0)
+    target = torch.stack([_case(ny=6, nx=7, seed=2), _case(ny=6, nx=7, seed=4)], dim=0)
+    epsilon = torch.ones((2, 6, 7), dtype=torch.float32)
+    clean_mask = torch.zeros((2, 6, 7), dtype=torch.bool)
+    clean_mask[:, 2:4, 2:5] = True
+
+    metrics = evaluate_split(
+        pred,
+        target,
+        epsilon=epsilon,
+        wavelength_um=1.0,
+        resolution=40,
+        clean_interior_mask=clean_mask,
+    )
+
+    assert metrics["full_domain_physics_residual"] == metrics["physics_residual"]
+    assert "masked_pred_residual" in metrics
+    assert "masked_target_residual" in metrics
+    assert metrics["masked_pred_residual"] >= 0.0
+    assert metrics["masked_target_residual"] >= 0.0
+    assert "masked_residual_ratio" not in metrics
+    assert "masked_residual_pass" not in metrics
+
+
 def test_evaluate_split_output_is_json_serializable():
     pred = torch.stack([_case(seed=1), _case(seed=3)], dim=0)
     target = torch.stack([_case(seed=2), _case(seed=4)], dim=0)
