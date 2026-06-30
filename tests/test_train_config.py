@@ -670,6 +670,47 @@ def test_rejects_mask_settings_with_full_domain_physics_loss(tmp_path: Path):
         load_train_config(config_yaml)
 
 
+def test_rejects_nonzero_physics_weight_when_physics_loss_is_none(tmp_path: Path):
+    config_yaml = tmp_path / "none_with_weight.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+              lambda_physics: 3.0e-4
+              physics_loss: none
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="physics_loss.*none.*lambda_physics"):
+        load_train_config(config_yaml)
+
+
 def test_masked_residual_metrics_config_can_enable_clean_interior_metrics(tmp_path: Path):
     config_yaml = tmp_path / "masked_metrics.yaml"
     config_yaml.write_text(

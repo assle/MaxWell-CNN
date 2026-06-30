@@ -67,11 +67,27 @@ def _write_tiny_config(
     run_root: str,
     run_label: str = "test_run",
     lambda_physics: float = 0.0,
+    physics_loss: str | None = None,
     epochs: int = 2,
     plot: bool = False,
     masked_residual_metrics: bool = False,
 ) -> None:
-    loss_lines = f"lambda_data: 1.0\nlambda_physics: {lambda_physics}"
+    loss_parts = [
+        "lambda_data: 1.0",
+        f"lambda_physics: {lambda_physics}",
+    ]
+    if physics_loss is not None:
+        loss_parts.append(f"physics_loss: {physics_loss}")
+    if physics_loss == "masked_curl":
+        loss_parts.extend(
+            [
+                "masked_physics_residual:",
+                "  edge_exclusion_um: 0.0",
+                "  source_exclusion_um: 0.0",
+                "  interface_exclusion_um: 0.0",
+            ]
+        )
+    loss_lines = "\n".join(loss_parts)
     metrics_block = ""
     if masked_residual_metrics:
         metrics_lines = dedent(
@@ -159,6 +175,7 @@ def _run_training(
     tmp_path: Path,
     *,
     lambda_physics: float = 0.0,
+    physics_loss: str | None = None,
     epochs: int = 2,
     plot: bool = False,
     masked_residual_metrics: bool = False,
@@ -173,6 +190,7 @@ def _run_training(
         run_root=str(run_root),
         run_label="test_run",
         lambda_physics=lambda_physics,
+        physics_loss=physics_loss,
         epochs=epochs,
         plot=plot,
         masked_residual_metrics=masked_residual_metrics,
@@ -268,6 +286,41 @@ def test_nonzero_lambda_physics_reports_nonzero_physics_loss(tmp_path: Path):
     for row in rows:
         assert row["physics_loss"] >= 0.0
         assert np.isfinite(row["physics_loss"])
+
+
+def test_masked_curl_training_uses_masked_loss_family(tmp_path: Path, monkeypatch):
+    original_loss_components = train_module.loss_components
+    calls: list[dict[str, bool | str | None]] = []
+
+    def spy_loss_components(*args, **kwargs):
+        calls.append(
+            {
+                "physics_loss": kwargs.get("physics_loss"),
+                "has_mask": kwargs.get("clean_interior_mask") is not None,
+                "has_physics_prediction": kwargs.get("physics_prediction") is not None,
+            }
+        )
+        return original_loss_components(*args, **kwargs)
+
+    monkeypatch.setattr(train_module, "loss_components", spy_loss_components)
+
+    run_dir = _run_training(
+        tmp_path,
+        lambda_physics=0.1,
+        physics_loss="masked_curl",
+        epochs=1,
+    )
+
+    masked_calls = [call for call in calls if call["physics_loss"] == "masked_curl"]
+    assert masked_calls
+    assert all(call["has_mask"] for call in masked_calls)
+    assert all(call["has_physics_prediction"] for call in masked_calls)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert row["physics_loss"] >= 0.0
+        assert "masked_pred_residual" in row
+        assert "masked_target_residual" in row
 
 
 def test_metrics_csv_exists_and_has_header_and_rows(tmp_path: Path):

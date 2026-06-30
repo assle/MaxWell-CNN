@@ -282,6 +282,11 @@ def validate_train_config(config: TrainConfig) -> None:
             f"unsupported physics_loss {config.loss.physics_loss!r}; "
             f"supported: {sorted(SUPPORTED_PHYSICS_LOSSES)}"
         )
+    if config.loss.physics_loss == "none" and config.loss.lambda_physics != 0.0:
+        raise ValueError(
+            "loss.physics_loss 'none' requires lambda_physics to be 0.0; "
+            "use full_domain_curl or masked_curl for a nonzero physics loss"
+        )
     mask = config.loss.masked_physics_residual
     for field_name, value in (
         ("edge_exclusion_um", mask.edge_exclusion_um),
