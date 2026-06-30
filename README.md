@@ -84,6 +84,28 @@ The split uses a **parameter-held-out** strategy (`split.strategy: parameter_hel
 - **validation** is evaluated every epoch (no gradient updates) and selects `best_validation.pt`. It drives checkpoint selection; the test split never does.
 - **test** is **not** evaluated every epoch and never drives model selection. After training, test is evaluated once for `best_validation.pt` and `final.pt` and reported in `summary.json`.
 
+### Physics Loss Config
+
+Legacy configs that only set `lambda_physics` are resolved automatically: `0.0`
+means `physics_loss: none`, and any nonzero value means
+`physics_loss: full_domain_curl`. Masked clean-interior residuals use an explicit
+loss family and micrometre exclusion widths:
+
+```yaml
+loss:
+  lambda_data: 1.0
+  lambda_physics: 3.0e-4
+  physics_loss: masked_curl
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+```
+
+If `masked_physics_residual` is enabled with `physics_loss: masked_curl`, omitted
+widths default to `0.1`, `0.3`, and `0.1` um respectively. Negative widths are
+rejected, and mask settings are not accepted with `full_domain_curl`.
+
 ### Output Config
 
 The output section of `configs/train_unet_v1.yaml` controls where a Training run is recorded:

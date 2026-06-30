@@ -38,6 +38,10 @@ SUPPORTED_MODEL_NAMES = {"unet"}
 # First-version split strategy vocabulary.
 SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out"}
 
+# Physics-loss vocabulary. Missing legacy configs are resolved from
+# lambda_physics: zero -> none, nonzero -> full_domain_curl.
+SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
+
 
 @dataclass(frozen=True)
 class DatasetConfig:
@@ -75,9 +79,20 @@ class TrainingConfig:
 
 
 @dataclass(frozen=True)
+class MaskedPhysicsResidualConfig:
+    edge_exclusion_um: float = 0.1
+    source_exclusion_um: float = 0.3
+    interface_exclusion_um: float = 0.1
+
+
+@dataclass(frozen=True)
 class LossConfig:
     lambda_data: float
     lambda_physics: float = 0.0
+    physics_loss: str = "none"
+    masked_physics_residual: MaskedPhysicsResidualConfig = field(
+        default_factory=MaskedPhysicsResidualConfig
+    )
 
 
 @dataclass(frozen=True)
@@ -157,9 +172,27 @@ def load_train_config(path: str | Path) -> TrainConfig:
     )
 
     loss_raw = _require(raw, "loss", "loss")
+    lambda_physics = float(loss_raw.get("lambda_physics", 0.0))
+    physics_loss = loss_raw.get("physics_loss")
+    if physics_loss is None:
+        physics_loss = "none" if lambda_physics == 0.0 else "full_domain_curl"
+    if "masked_physics_residual" in loss_raw and physics_loss != "masked_curl":
+        raise ValueError(
+            "loss.masked_physics_residual is only supported when "
+            "loss.physics_loss is masked_curl"
+        )
+    mask_raw = loss_raw.get("masked_physics_residual") or {}
+    if not isinstance(mask_raw, dict):
+        raise ValueError("loss.masked_physics_residual must be a mapping")
     loss = LossConfig(
         lambda_data=float(_require(loss_raw, "lambda_data", "loss")),
-        lambda_physics=float(loss_raw.get("lambda_physics", 0.0)),
+        lambda_physics=lambda_physics,
+        physics_loss=str(physics_loss),
+        masked_physics_residual=MaskedPhysicsResidualConfig(
+            edge_exclusion_um=float(mask_raw.get("edge_exclusion_um", 0.1)),
+            source_exclusion_um=float(mask_raw.get("source_exclusion_um", 0.3)),
+            interface_exclusion_um=float(mask_raw.get("interface_exclusion_um", 0.1)),
+        ),
     )
 
     outputs_raw = _require(raw, "outputs", "outputs")
@@ -212,6 +245,19 @@ def validate_train_config(config: TrainConfig) -> None:
         raise ValueError("lambda_data must be non-negative")
     if config.loss.lambda_physics < 0:
         raise ValueError("lambda_physics must be non-negative")
+    if config.loss.physics_loss not in SUPPORTED_PHYSICS_LOSSES:
+        raise ValueError(
+            f"unsupported physics_loss {config.loss.physics_loss!r}; "
+            f"supported: {sorted(SUPPORTED_PHYSICS_LOSSES)}"
+        )
+    mask = config.loss.masked_physics_residual
+    for field_name, value in (
+        ("edge_exclusion_um", mask.edge_exclusion_um),
+        ("source_exclusion_um", mask.source_exclusion_um),
+        ("interface_exclusion_um", mask.interface_exclusion_um),
+    ):
+        if value < 0:
+            raise ValueError(f"masked_physics_residual.{field_name} must be non-negative")
 
     if not (0.0 <= config.split.validation_fraction < 1.0):
         raise ValueError(
