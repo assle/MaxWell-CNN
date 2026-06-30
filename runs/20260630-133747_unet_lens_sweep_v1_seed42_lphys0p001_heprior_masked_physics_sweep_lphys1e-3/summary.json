@@ -1,0 +1,122 @@
+{
+  "best_validation": {
+    "epoch": 19,
+    "test": {
+      "data_loss": 0.03882071254370005,
+      "full_domain_physics_residual": 3.051337957382202,
+      "masked_pred_residual": 1.8282644748687744,
+      "masked_target_residual": 1.6431487798690796,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.2506386637687683,
+          "mean": 0.1534644985364543,
+          "median": 0.13822658360004425,
+          "p90": 0.20811229497194286
+        },
+        "ez_real": {
+          "max": 0.22950012981891632,
+          "mean": 0.14548195865419175,
+          "median": 0.14145919680595398,
+          "p90": 0.18585827350616455
+        },
+        "hx_imag": {
+          "max": 0.42018353939056396,
+          "mean": 0.24408125306169193,
+          "median": 0.21092773973941803,
+          "p90": 0.33286154866218565
+        },
+        "hx_real": {
+          "max": 0.4544457495212555,
+          "mean": 0.27551558423373435,
+          "median": 0.27072569727897644,
+          "p90": 0.34472593367099763
+        },
+        "hy_imag": {
+          "max": 0.20876139402389526,
+          "mean": 0.13705765762262875,
+          "median": 0.1372571885585785,
+          "p90": 0.1689223825931549
+        },
+        "hy_real": {
+          "max": 0.22304663062095642,
+          "mean": 0.1437871366739273,
+          "median": 0.13878171890974045,
+          "p90": 0.1828072428703308
+        }
+      },
+      "physics_loss": 1.8519465767818948,
+      "physics_residual": 3.051337957382202,
+      "relative_field_error": 0.14570818841457367,
+      "relative_field_error_max": 0.24106958508491516,
+      "relative_field_error_mean": 0.15381542878846327,
+      "relative_field_error_median": 0.14570818841457367,
+      "relative_field_error_p90": 0.19730553776025772,
+      "supervised_field_error": 0.04434939846396446,
+      "total_loss": 0.04067265898313211
+    },
+    "validation_relative_field_error_median": 0.11465838178992271
+  },
+  "device": "cuda",
+  "epochs": 20,
+  "final": {
+    "epoch": 20,
+    "test": {
+      "data_loss": 0.038223064464071525,
+      "full_domain_physics_residual": 2.9711904525756836,
+      "masked_pred_residual": 1.8410207033157349,
+      "masked_target_residual": 1.6431487798690796,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.24429088830947876,
+          "mean": 0.15598604443172615,
+          "median": 0.15150563418865204,
+          "p90": 0.19810479581356047
+        },
+        "ez_real": {
+          "max": 0.22088156640529633,
+          "mean": 0.13878234802848763,
+          "median": 0.12832223623991013,
+          "p90": 0.1775292918086052
+        },
+        "hx_imag": {
+          "max": 0.42214614152908325,
+          "mean": 0.25256788391206,
+          "median": 0.23596202582120895,
+          "p90": 0.30876376926898946
+        },
+        "hx_real": {
+          "max": 0.46483945846557617,
+          "mean": 0.26321910495559375,
+          "median": 0.2596030682325363,
+          "p90": 0.3423498511314392
+        },
+        "hy_imag": {
+          "max": 0.206481471657753,
+          "mean": 0.13711207860873806,
+          "median": 0.13115842640399933,
+          "p90": 0.17042637318372728
+        },
+        "hy_real": {
+          "max": 0.2256135493516922,
+          "mean": 0.1526879014240371,
+          "median": 0.14846187829971313,
+          "p90": 0.18740009516477585
+        }
+      },
+      "physics_loss": 1.8656325392101123,
+      "physics_residual": 2.9711904525756836,
+      "relative_field_error": 0.14601151645183563,
+      "relative_field_error_max": 0.23342332243919373,
+      "relative_field_error_mean": 0.1545258738928371,
+      "relative_field_error_median": 0.14601151645183563,
+      "relative_field_error_p90": 0.19343894273042678,
+      "supervised_field_error": 0.04430403932929039,
+      "total_loss": 0.040088697215137276
+    }
+  },
+  "lambda_data": 1.0,
+  "lambda_physics": 0.001,
+  "test_cases": 180,
+  "train_cases": 648,
+  "validation_cases": 72
+}
