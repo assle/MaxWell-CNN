@@ -71,10 +71,10 @@ The first training CLI runs a U-Net supervised baseline by default (`lambda_phys
 When PyTorch can see CUDA, training automatically runs on the GPU; otherwise it falls back to CPU.
 
 ```bash
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_v1.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_lphys_0.yaml
 ```
 
-Each invocation is one **Training run**: it trains a U-Net surrogate on a fixed-shape FDTD dataset, records per-epoch metrics, selects a best checkpoint by validation accuracy, evaluates the held-out test split only after training, and writes everything to one unique, non-overwritten run directory (ADR-0006).
+Each invocation is one **Training run**: it trains a U-Net surrogate on a fixed-shape FDTD dataset, records per-epoch metrics, selects a best checkpoint by validation relative field error, evaluates the held-out test split only after training, and writes everything to one unique, non-overwritten run directory (ADR-0006).
 
 ### Train / Validation / Test Roles
 
@@ -106,9 +106,27 @@ If `masked_physics_residual` is enabled with `physics_loss: masked_curl`, omitte
 widths default to `0.1`, `0.3`, and `0.1` um respectively. Negative widths are
 rejected, and mask settings are not accepted with `full_domain_curl`.
 
+The H/E-prior masked-loss ablation configs use the same dataset, split, input
+channels, U-Net shape, epoch count, and seed as the H/E-prior baseline. They
+only change the physics loss family to `masked_curl` and choose a representative
+lambda from the current sweep scale:
+
+```bash
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_1e-4.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_3e-4.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_1e-3.yaml
+```
+
+For a short smoke/debug run before a long ablation, use one of those configs with
+`training.epochs: 1`, `outputs.plot: false`, and `outputs.dataset_hash: false`.
+The resulting `metrics.jsonl` rows should still include `total_loss`,
+`data_loss`, `physics_loss`, `masked_pred_residual`, and
+`masked_target_residual`; `summary.json` reports the final test metrics for both
+`best_validation.pt` and `final.pt`.
+
 ### Output Config
 
-The output section of `configs/train_unet_v1.yaml` controls where a Training run is recorded:
+The output section of each training config controls where a Training run is recorded:
 
 ```yaml
 outputs:

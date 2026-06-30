@@ -763,6 +763,36 @@ def test_masked_residual_metrics_config_can_enable_clean_interior_metrics(tmp_pa
     assert config.loss.physics_loss == "none"
 
 
+def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
+    baseline = load_train_config("configs/train_unet_heprior_lphys_0.yaml")
+
+    expected = {
+        "configs/train_unet_heprior_lmasked_1e-4.yaml": (1.0e-4, "lphys1e-4"),
+        "configs/train_unet_heprior_lmasked_3e-4.yaml": (3.0e-4, "lphys3e-4"),
+        "configs/train_unet_heprior_lmasked_1e-3.yaml": (1.0e-3, "lphys1e-3"),
+    }
+
+    for path, (lambda_physics, label_token) in expected.items():
+        config = load_train_config(path)
+
+        assert config.dataset == baseline.dataset
+        assert config.split == baseline.split
+        assert config.inputs == baseline.inputs
+        assert config.model == baseline.model
+        assert config.training == baseline.training
+        assert config.outputs.run_root == baseline.outputs.run_root
+        assert config.outputs.plot == baseline.outputs.plot
+        assert config.outputs.dataset_hash == baseline.outputs.dataset_hash
+
+        assert config.loss.lambda_data == baseline.loss.lambda_data
+        assert config.loss.lambda_physics == pytest.approx(lambda_physics)
+        assert config.loss.physics_loss == "masked_curl"
+        assert config.loss.masked_physics_residual.edge_exclusion_um == 0.1
+        assert config.loss.masked_physics_residual.source_exclusion_um == 0.3
+        assert config.loss.masked_physics_residual.interface_exclusion_um == 0.1
+        assert config.outputs.run_label == f"heprior_masked_physics_sweep_{label_token}"
+
+
 def test_train_config_does_not_import_meep_backend():
     """ADR-0005: training-side code must not import the Meep backend."""
     import ast
