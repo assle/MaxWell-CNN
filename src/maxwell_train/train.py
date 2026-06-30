@@ -43,7 +43,7 @@ from maxwell_train.input_channels import build_input_channels
 from maxwell_train.losses import loss_components
 from maxwell_train.metrics import evaluate_split
 from maxwell_train.models.unet import UNet
-from maxwell_train.physics import build_clean_interior_mask, maxwell_curl_residual
+from maxwell_train.physics import build_clean_interior_mask
 from maxwell_train.standardization import FieldChannelStandardizer
 from maxwell_train.splits import build_split
 
@@ -130,6 +130,7 @@ def _collect_predictions(
     compute_loss: bool,
     lambda_data: float,
     lambda_physics: float,
+    physics_loss: str,
     wavelength_um: float,
     resolution: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, float]]:
@@ -158,7 +159,9 @@ def _collect_predictions(
             preds.append(pred_raw.cpu())
             targets_raw.append(target_raw.cpu())
             epsilons.append(epsilon.cpu())
+            clean_mask_dev = None
             if len(batch) > 3:
+                clean_mask_dev = batch[3].to(device)
                 masks.append(batch[3].cpu())
             if compute_loss:
                 total, data, physics = loss_components(
@@ -169,6 +172,9 @@ def _collect_predictions(
                     resolution=resolution,
                     lambda_data=lambda_data,
                     lambda_physics=lambda_physics,
+                    physics_loss=physics_loss,
+                    clean_interior_mask=clean_mask_dev,
+                    physics_prediction=pred_raw,
                 )
                 total_loss_sum += float(total.detach())
                 data_loss_sum += float(data.detach())
@@ -451,23 +457,25 @@ def _train_one_epoch(
         inputs = inputs.to(device)
         targets_std = targets_std.to(device)
         epsilon = epsilon.to(device)
+        clean_mask = batch[3].to(device) if len(batch) > 3 else None
         optimizer.zero_grad()
         pred_std = model(inputs)
 
-        # Supervised term: MSE in standardized space (consistent regardless of
-        # lambda_physics). The physics term needs raw-scale predictions, so it
-        # is added separately only when lambda_physics > 0 (skipped otherwise,
-        # keeping the baseline path cheap and grad-clean).
-        loss = config.loss.lambda_data * torch.mean((pred_std - targets_std) ** 2)
-        if config.loss.lambda_physics != 0.0:
-            pred_raw = _destandardize(pred_std, standardizer)
-            physics_term = maxwell_curl_residual(
-                pred_raw,
-                epsilon=epsilon[:, 0],
-                wavelength_um=wavelength_um,
-                resolution=resolution,
-            ).mean()
-            loss = loss + config.loss.lambda_physics * physics_term
+        physics_prediction = None
+        if config.loss.lambda_physics != 0.0 and config.loss.physics_loss != "none":
+            physics_prediction = _destandardize(pred_std, standardizer)
+        loss, _data, _physics = loss_components(
+            pred_std,
+            targets_std,
+            epsilon=epsilon[:, 0],
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+            lambda_data=config.loss.lambda_data,
+            lambda_physics=config.loss.lambda_physics,
+            physics_loss=config.loss.physics_loss,
+            clean_interior_mask=clean_mask,
+            physics_prediction=physics_prediction,
+        )
         loss.backward()
         optimizer.step()
 
@@ -497,6 +505,7 @@ def _evaluate_split_row(
         compute_loss=True,
         lambda_data=config.loss.lambda_data,
         lambda_physics=config.loss.lambda_physics,
+        physics_loss=config.loss.physics_loss,
         wavelength_um=wavelength_um,
         resolution=resolution,
     )
@@ -601,6 +610,7 @@ def _evaluate_test_checkpoint(
         compute_loss=True,
         lambda_data=config.loss.lambda_data,
         lambda_physics=config.loss.lambda_physics,
+        physics_loss=config.loss.physics_loss,
         wavelength_um=wavelength_um,
         resolution=resolution,
     )

@@ -19,6 +19,7 @@ from maxwell_train.physics import (  # noqa: E402
 from maxwell_train.losses import (  # noqa: E402
     supervised_field_loss,
     combined_loss,
+    loss_components,
 )
 from maxwell_train.standardization import FieldChannelStandardizer  # noqa: E402
 
@@ -368,6 +369,63 @@ def test_combined_loss_weights_components():
         pred, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION
     ).mean()
     torch.testing.assert_close(combined, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_masked_curl_loss_uses_clean_interior_mask(monkeypatch):
+    import maxwell_train.losses as losses_module
+
+    calls = {"full": 0, "masked": 0}
+
+    def full_spy(*_args, **_kwargs):
+        calls["full"] += 1
+        return torch.tensor([100.0], dtype=torch.float32)
+
+    def masked_spy(*_args, **_kwargs):
+        calls["masked"] += 1
+        return torch.tensor([3.0], dtype=torch.float32)
+
+    monkeypatch.setattr(losses_module, "maxwell_curl_residual", full_spy)
+    monkeypatch.setattr(losses_module, "masked_maxwell_curl_residual", masked_spy)
+
+    pred = torch.zeros((1, 6, NY, NX), dtype=torch.float32)
+    target = torch.zeros_like(pred)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+    mask = torch.ones((1, NY, NX), dtype=torch.bool)
+
+    total, data, physics = loss_components(
+        pred,
+        target,
+        epsilon=epsilon,
+        wavelength_um=WAVELENGTH,
+        resolution=RESOLUTION,
+        lambda_data=2.0,
+        lambda_physics=0.5,
+        physics_loss="masked_curl",
+        clean_interior_mask=mask,
+    )
+
+    assert calls == {"full": 0, "masked": 1}
+    assert float(data) == pytest.approx(0.0)
+    assert float(physics) == pytest.approx(3.0)
+    assert float(total) == pytest.approx(1.5)
+
+
+def test_masked_curl_loss_requires_clean_interior_mask():
+    pred = torch.zeros((1, 6, NY, NX), dtype=torch.float32)
+    target = torch.zeros_like(pred)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+
+    with pytest.raises(ValueError, match="clean_interior_mask"):
+        loss_components(
+            pred,
+            target,
+            epsilon=epsilon,
+            wavelength_um=WAVELENGTH,
+            resolution=RESOLUTION,
+            lambda_data=1.0,
+            lambda_physics=1.0,
+            physics_loss="masked_curl",
+        )
 
 
 def test_combined_loss_physics_path_gradient_flows():
