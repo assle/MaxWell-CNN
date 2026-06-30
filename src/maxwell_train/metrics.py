@@ -16,7 +16,7 @@ from typing import Any, Sequence
 import numpy as np
 import torch
 
-from maxwell_train.physics import maxwell_curl_residual
+from maxwell_train.physics import masked_maxwell_curl_residual, maxwell_curl_residual
 
 # Stable HDF5 field-channel contract (CONTEXT.md: Field channel order).
 FIELD_COMPONENT_ORDER: tuple[str, ...] = (
@@ -218,6 +218,7 @@ def evaluate_split(
     epsilon: torch.Tensor,
     wavelength_um: float,
     resolution: int,
+    clean_interior_mask: torch.Tensor | None = None,
 ) -> dict[str, Any]:
     """Compute split-level metrics for one split.
 
@@ -227,15 +228,32 @@ def evaluate_split(
     summary. Relative error is computed per case in memory, summarized, and the
     per-case rows are discarded (ADR-0006).
     """
+    full_domain_residual = mean_physics_residual(
+        predictions,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
     metrics: dict[str, Any] = {
         "supervised_field_error": supervised_field_error(predictions, targets),
-        "physics_residual": mean_physics_residual(
+        "physics_residual": full_domain_residual,
+        "full_domain_physics_residual": full_domain_residual,
+    }
+    if clean_interior_mask is not None:
+        metrics["masked_pred_residual"] = mean_masked_physics_residual(
             predictions,
             epsilon=epsilon,
             wavelength_um=wavelength_um,
             resolution=resolution,
-        ),
-    }
+            mask=clean_interior_mask,
+        )
+        metrics["masked_target_residual"] = mean_masked_physics_residual(
+            targets,
+            epsilon=epsilon,
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+            mask=clean_interior_mask,
+        )
 
     rel_per_case = relative_field_error_per_case(predictions, targets)
     rel_summary = split_summary(rel_per_case)
@@ -249,6 +267,25 @@ def evaluate_split(
     metrics["per_channel_relative_field_error"] = per_channel_split_summary(per_channel_per_case)
 
     return _json_clean(metrics)
+
+
+def mean_masked_physics_residual(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+    mask: torch.Tensor,
+) -> float:
+    """Mean clean-interior Maxwell curl residual over a batch of raw fields."""
+    residual = masked_maxwell_curl_residual(
+        fields,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+        mask=mask,
+    )
+    return float(residual.detach().mean())
 
 
 def summarize_metrics(

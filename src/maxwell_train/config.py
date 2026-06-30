@@ -86,6 +86,21 @@ class MaskedPhysicsResidualConfig:
 
 
 @dataclass(frozen=True)
+class MaskedPhysicsResidualMetricsConfig:
+    enabled: bool = False
+    edge_exclusion_um: float = 0.1
+    source_exclusion_um: float = 0.3
+    interface_exclusion_um: float = 0.1
+
+
+@dataclass(frozen=True)
+class MetricsConfig:
+    masked_physics_residual: MaskedPhysicsResidualMetricsConfig = field(
+        default_factory=MaskedPhysicsResidualMetricsConfig
+    )
+
+
+@dataclass(frozen=True)
 class LossConfig:
     lambda_data: float
     lambda_physics: float = 0.0
@@ -124,6 +139,7 @@ class TrainConfig:
     model: ModelConfig
     training: TrainingConfig
     loss: LossConfig
+    metrics: MetricsConfig
     outputs: OutputsConfig
 
 
@@ -195,6 +211,21 @@ def load_train_config(path: str | Path) -> TrainConfig:
         ),
     )
 
+    metrics_raw = raw.get("metrics") or {}
+    if not isinstance(metrics_raw, dict):
+        raise ValueError("metrics must be a mapping")
+    masked_metrics_raw = metrics_raw.get("masked_physics_residual") or {}
+    if not isinstance(masked_metrics_raw, dict):
+        raise ValueError("metrics.masked_physics_residual must be a mapping")
+    metrics = MetricsConfig(
+        masked_physics_residual=MaskedPhysicsResidualMetricsConfig(
+            enabled=bool(masked_metrics_raw.get("enabled", False)),
+            edge_exclusion_um=float(masked_metrics_raw.get("edge_exclusion_um", 0.1)),
+            source_exclusion_um=float(masked_metrics_raw.get("source_exclusion_um", 0.3)),
+            interface_exclusion_um=float(masked_metrics_raw.get("interface_exclusion_um", 0.1)),
+        )
+    )
+
     outputs_raw = _require(raw, "outputs", "outputs")
     rejected = [field for field in _REJECTED_OUTPUT_FIELDS if field in outputs_raw]
     if rejected:
@@ -219,6 +250,7 @@ def load_train_config(path: str | Path) -> TrainConfig:
         model=model,
         training=training,
         loss=loss,
+        metrics=metrics,
         outputs=outputs,
     )
     validate_train_config(config)
@@ -258,6 +290,16 @@ def validate_train_config(config: TrainConfig) -> None:
     ):
         if value < 0:
             raise ValueError(f"masked_physics_residual.{field_name} must be non-negative")
+    metrics_mask = config.metrics.masked_physics_residual
+    for field_name, value in (
+        ("edge_exclusion_um", metrics_mask.edge_exclusion_um),
+        ("source_exclusion_um", metrics_mask.source_exclusion_um),
+        ("interface_exclusion_um", metrics_mask.interface_exclusion_um),
+    ):
+        if value < 0:
+            raise ValueError(
+                f"metrics.masked_physics_residual.{field_name} must be non-negative"
+            )
 
     if not (0.0 <= config.split.validation_fraction < 1.0):
         raise ValueError(

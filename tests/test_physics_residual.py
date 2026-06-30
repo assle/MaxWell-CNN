@@ -13,6 +13,7 @@ from maxwell_train.physics import (  # noqa: E402
     reconstruct_complex_fields,
     finite_difference_x,
     finite_difference_y,
+    masked_maxwell_curl_residual,
     maxwell_curl_residual,
 )
 from maxwell_train.losses import (  # noqa: E402
@@ -187,6 +188,26 @@ def test_residual_accepts_batch():
     )
 
     assert residual.shape == (3,)
+
+
+def test_masked_residual_matches_full_domain_when_mask_is_all_true():
+    Hx, Hy, Ez = _analytic_plane_wave(30.0)
+    fields = _stack_channels(Hx, Hy, Ez).unsqueeze(0)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+    mask = torch.ones_like(epsilon, dtype=torch.bool)
+
+    full = maxwell_curl_residual(
+        fields, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION
+    )
+    masked = masked_maxwell_curl_residual(
+        fields,
+        epsilon=epsilon,
+        wavelength_um=WAVELENGTH,
+        resolution=RESOLUTION,
+        mask=mask,
+    )
+
+    torch.testing.assert_close(masked, full)
 
 
 def test_clean_interior_mask_excludes_edges_source_plane_and_material_interfaces():

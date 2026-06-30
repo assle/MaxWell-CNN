@@ -43,7 +43,7 @@ from maxwell_train.input_channels import build_input_channels
 from maxwell_train.losses import loss_components
 from maxwell_train.metrics import evaluate_split
 from maxwell_train.models.unet import UNet
-from maxwell_train.physics import maxwell_curl_residual
+from maxwell_train.physics import build_clean_interior_mask, maxwell_curl_residual
 from maxwell_train.standardization import FieldChannelStandardizer
 from maxwell_train.splits import build_split
 
@@ -75,23 +75,28 @@ def _materialize_split(
     dataset: HDF5FieldDataset,
     case_ids: np.ndarray,
     channels: list[str],
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float, int]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, int]:
     """Build input tensors, raw field targets, and epsilon for a set of cases.
 
-    Returns ``(inputs, fields_raw, epsilon, wavelength_um, resolution)`` where
-    ``inputs`` is ``[N, C, Ny, Nx]``, ``fields_raw``/``epsilon`` are ``[N, 6/1, Ny, Nx]``.
-    The dataset is fixed-shape, so all cases share one grid.
+    Returns ``(inputs, fields_raw, epsilon, source_x_um, wavelength_um, resolution)``
+    where ``inputs`` is ``[N, C, Ny, Nx]``, ``fields_raw``/``epsilon`` are
+    ``[N, 6/1, Ny, Nx]``. The dataset is fixed-shape, so all cases share one grid.
     """
     rows = [dataset[int(cid)] for cid in case_ids]
     inputs = np.stack([build_input_channels(r, channels=channels) for r in rows], axis=0)
     fields = np.stack([r.fields for r in rows], axis=0)
     epsilon = np.stack([r.epsilon for r in rows], axis=0)
+    source_x_um = np.asarray(
+        [r.params["simulation_params"]["source_position_x_um"] for r in rows],
+        dtype=np.float32,
+    )
     wavelength_um = float(rows[0].wavelength_um)
     resolution = int(rows[0].params["simulation_params"]["resolution"])
     return (
         torch.from_numpy(inputs).float(),
         torch.from_numpy(fields).float(),
         torch.from_numpy(epsilon).float().unsqueeze(1),  # [N,1,Ny,Nx]
+        torch.from_numpy(source_x_um).float(),
         wavelength_um,
         resolution,
     )
@@ -127,22 +132,23 @@ def _collect_predictions(
     lambda_physics: float,
     wavelength_um: float,
     resolution: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, float]]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, float]]:
     """Run one split through the model without gradient updates.
 
     Returns de-standardized raw-scale ``(predictions, targets, epsilon[N,Ny,Nx])``
-    plus a dict of mean loss components for the split
+    plus an optional clean-interior mask and a dict of mean loss components for the split
     (``total_loss``/``data_loss``/``physics_loss``). When ``compute_loss`` is
     False the loss dict is empty.
     """
     model.eval()
-    preds, targets_raw, epsilons, loss_sums = [], [], [], []
+    preds, targets_raw, epsilons, masks = [], [], [], []
     loss_counts = 0
     total_loss_sum = 0.0
     data_loss_sum = 0.0
     physics_loss_sum = 0.0
     with torch.no_grad():
-        for inputs, fields_std, epsilon in loader:
+        for batch in loader:
+            inputs, fields_std, epsilon = batch[:3]
             inputs = inputs.to(device)
             fields_std = fields_std.to(device)
             epsilon_dev = epsilon.to(device)
@@ -152,6 +158,8 @@ def _collect_predictions(
             preds.append(pred_raw.cpu())
             targets_raw.append(target_raw.cpu())
             epsilons.append(epsilon.cpu())
+            if len(batch) > 3:
+                masks.append(batch[3].cpu())
             if compute_loss:
                 total, data, physics = loss_components(
                     pred_std,
@@ -169,6 +177,7 @@ def _collect_predictions(
     predictions = torch.cat(preds, dim=0)
     targets_all = torch.cat(targets_raw, dim=0)
     epsilon_all = torch.cat(epsilons, dim=0)[:, 0]  # [N, Ny, Nx]
+    mask_all = torch.cat(masks, dim=0) if masks else None
     loss_metrics: dict[str, float] = {}
     if compute_loss and loss_counts > 0:
         loss_metrics = {
@@ -176,7 +185,7 @@ def _collect_predictions(
             "data_loss": data_loss_sum / loss_counts,
             "physics_loss": physics_loss_sum / loss_counts,
         }
-    return predictions, targets_all, epsilon_all, loss_metrics
+    return predictions, targets_all, epsilon_all, mask_all, loss_metrics
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -215,17 +224,21 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
         )
         split = build_split(case_ids=case_ids, incident_angle_deg=angles, split=config.split)
 
-        train_in, train_fields, train_eps, wavelength_um, resolution = _materialize_split(
+        train_in, train_fields, train_eps, train_source_x, wavelength_um, resolution = _materialize_split(
             dataset, split.train, channels
         )
         if len(split.validation) > 0:
-            val_in, val_fields, val_eps, _, _ = _materialize_split(dataset, split.validation, channels)
+            val_in, val_fields, val_eps, val_source_x, _, _ = _materialize_split(
+                dataset, split.validation, channels
+            )
         else:
-            val_in = val_fields = val_eps = None
+            val_in = val_fields = val_eps = val_source_x = None
         if len(split.test) > 0:
-            test_in, test_fields, test_eps, _, _ = _materialize_split(dataset, split.test, channels)
+            test_in, test_fields, test_eps, test_source_x, _, _ = _materialize_split(
+                dataset, split.test, channels
+            )
         else:
-            test_in = test_fields = test_eps = None
+            test_in = test_fields = test_eps = test_source_x = None
 
     # Fit standardization on the train split only (no leakage from val/test).
     standardizer = FieldChannelStandardizer.fit(train_fields.numpy())
@@ -236,17 +249,35 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
     train_inputs = train_in
     train_targets_std = _std(train_fields)
     train_epsilon = train_eps
-    train_ds = TensorDataset(train_inputs, train_targets_std, train_epsilon)
+    train_mask = _build_mask_if_enabled(
+        config,
+        train_epsilon,
+        train_source_x,
+        resolution=resolution,
+    )
+    train_tensors = [train_inputs, train_targets_std, train_epsilon]
+    if train_mask is not None:
+        train_tensors.append(train_mask)
+    train_ds = TensorDataset(*train_tensors)
     train_loader = DataLoader(train_ds, batch_size=config.training.batch_size, shuffle=True)
 
-    def _make_loader(inputs, fields, epsilon):
+    def _make_loader(inputs, fields, epsilon, source_x):
         if inputs is None:
             return None
         targets_std = _std(fields)
-        return DataLoader(TensorDataset(inputs, targets_std, epsilon), batch_size=config.training.batch_size)
+        tensors = [inputs, targets_std, epsilon]
+        mask = _build_mask_if_enabled(
+            config,
+            epsilon,
+            source_x,
+            resolution=resolution,
+        )
+        if mask is not None:
+            tensors.append(mask)
+        return DataLoader(TensorDataset(*tensors), batch_size=config.training.batch_size)
 
-    val_loader = _make_loader(val_in, val_fields, val_eps)
-    test_loader = _make_loader(test_in, test_fields, test_eps)
+    val_loader = _make_loader(val_in, val_fields, val_eps, val_source_x)
+    test_loader = _make_loader(test_in, test_fields, test_eps, test_source_x)
 
     model = UNet(
         in_channels=config.model.in_channels,
@@ -375,6 +406,33 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
     print(f"Wrote summary: {run.summary_path}")
 
 
+def _build_mask_if_enabled(
+    config: TrainConfig,
+    epsilon: torch.Tensor,
+    source_x_um: torch.Tensor | None,
+    *,
+    resolution: int,
+) -> torch.Tensor | None:
+    metrics_mask = config.metrics.masked_physics_residual
+    loss_mask = config.loss.masked_physics_residual
+    if metrics_mask.enabled:
+        mask_config = metrics_mask
+    elif config.loss.physics_loss == "masked_curl":
+        mask_config = loss_mask
+    else:
+        return None
+    if source_x_um is None:
+        raise ValueError("masked residual metrics require source_position_x_um")
+    return build_clean_interior_mask(
+        epsilon[:, 0],
+        resolution=resolution,
+        source_position_x_um=source_x_um,
+        edge_exclusion_um=mask_config.edge_exclusion_um,
+        source_exclusion_um=mask_config.source_exclusion_um,
+        interface_exclusion_um=mask_config.interface_exclusion_um,
+    )
+
+
 def _train_one_epoch(
     model: torch.nn.Module,
     train_loader: DataLoader,
@@ -388,7 +446,8 @@ def _train_one_epoch(
 ) -> None:
     """One gradient descent epoch over the train split."""
     model.train()
-    for inputs, targets_std, epsilon in train_loader:
+    for batch in train_loader:
+        inputs, targets_std, epsilon = batch[:3]
         inputs = inputs.to(device)
         targets_std = targets_std.to(device)
         epsilon = epsilon.to(device)
@@ -430,7 +489,7 @@ def _evaluate_split_row(
     Computes loss components (no backward pass) and split-level field metrics on
     de-standardized raw-scale predictions and targets.
     """
-    predictions, targets, epsilon, loss_metrics = _collect_predictions(
+    predictions, targets, epsilon, clean_mask, loss_metrics = _collect_predictions(
         model,
         loader,
         standardizer,
@@ -447,6 +506,7 @@ def _evaluate_split_row(
         epsilon=epsilon,
         wavelength_um=wavelength_um,
         resolution=resolution,
+        clean_interior_mask=clean_mask,
     )
     return {
         "epoch": epoch,
@@ -533,7 +593,7 @@ def _evaluate_test_checkpoint(
     if test_loader is None:
         return None
     model = _load_model_from_checkpoint(path, config, device=device)
-    predictions, targets, epsilon, loss_metrics = _collect_predictions(
+    predictions, targets, epsilon, clean_mask, loss_metrics = _collect_predictions(
         model,
         test_loader,
         standardizer,
@@ -550,6 +610,7 @@ def _evaluate_test_checkpoint(
         epsilon=epsilon,
         wavelength_um=wavelength_um,
         resolution=resolution,
+        clean_interior_mask=clean_mask,
     )
     return {
         **loss_metrics,

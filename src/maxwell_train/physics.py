@@ -218,10 +218,88 @@ def maxwell_curl_residual(
             f"spatial mismatch: fields {fields.shape[-2:]} vs epsilon {epsilon.shape[-2:]}"
         )
 
+    residual_sq = _curl_residual_squared(
+        fields,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
+
+    per_batch = residual_sq.flatten(1).mean(dim=1)
+
+    if squeezed:
+        return per_batch.squeeze(0)
+    return per_batch
+
+
+def masked_maxwell_curl_residual(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+    mask: torch.Tensor,
+) -> torch.Tensor:
+    """Maxwell curl residual aggregated only over clean-interior mask points.
+
+    ``mask`` is a boolean full-grid tensor with the same ``[B, Ny, Nx]`` (or
+    ``[Ny, Nx]``) shape as ``epsilon``. The finite-difference residual lives on
+    the common interior ``[1:-1, 1:-1]`` region, so the same crop is applied to
+    the mask before aggregation.
+    """
+    squeezed = False
+    if fields.dim() == 3:
+        fields = fields.unsqueeze(0)
+        squeezed = True
+    if epsilon.dim() == 2:
+        epsilon = epsilon.unsqueeze(0)
+    if mask.dim() == 2:
+        mask = mask.unsqueeze(0)
+
+    if fields.shape[0] != epsilon.shape[0]:
+        raise ValueError(
+            f"batch mismatch: fields {fields.shape[0]} vs epsilon {epsilon.shape[0]}"
+        )
+    if fields.shape[-2:] != epsilon.shape[-2:]:
+        raise ValueError(
+            f"spatial mismatch: fields {fields.shape[-2:]} vs epsilon {epsilon.shape[-2:]}"
+        )
+    if mask.shape != epsilon.shape:
+        raise ValueError(f"mask {mask.shape} and epsilon {epsilon.shape} must match")
+
+    residual_sq = _curl_residual_squared(
+        fields,
+        epsilon=epsilon,
+        wavelength_um=wavelength_um,
+        resolution=resolution,
+    )
+    interior_mask = mask[:, 1:-1, 1:-1].to(dtype=torch.bool, device=residual_sq.device)
+    if interior_mask.shape != residual_sq.shape:
+        raise ValueError(
+            f"cropped mask {interior_mask.shape} and residual {residual_sq.shape} must match"
+        )
+    valid_counts = interior_mask.flatten(1).sum(dim=1)
+    if bool((valid_counts == 0).any()):
+        raise ValueError("clean-interior mask has no valid finite-difference residual points")
+    masked_sum = (residual_sq * interior_mask).flatten(1).sum(dim=1)
+    per_batch = masked_sum / valid_counts.to(dtype=residual_sq.dtype)
+
+    if squeezed:
+        return per_batch.squeeze(0)
+    return per_batch
+
+
+def _curl_residual_squared(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+) -> torch.Tensor:
+    """Per-grid-point squared curl residual on the common FD interior."""
     dx = 1.0 / float(resolution)
     omega = 2.0 * math.pi / float(wavelength_um)
     # Meep normalized units: non-magnetic mu = 1.
-
     hx, hy, ez = reconstruct_complex_fields(fields)
     eps = epsilon.to(torch.complex64)
 
@@ -253,8 +331,4 @@ def maxwell_curl_residual(
 
     # Per-batch mean squared magnitude across the three curl relations.
     residual_sq = (r_hx.abs() ** 2 + r_hy.abs() ** 2 + r_ez.abs() ** 2)
-    per_batch = residual_sq.flatten(1).mean(dim=1)
-
-    if squeezed:
-        return per_batch.squeeze(0)
-    return per_batch
+    return residual_sq

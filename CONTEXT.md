@@ -157,8 +157,16 @@ A learned model trained to approximate the field response that would otherwise r
 _Avoid_: CNN, predictor
 
 **Supervised baseline**:
-A surrogate model trained with field-label error only, used as the reference point for judging whether physics residuals improve the result. 中文：只用场标签误差训练得到的替代模型，用来作为判断物理残差是否带来改进的基准。
-_Avoid_: Final physics-informed model, untrained comparison
+A surrogate model trained with field-label error only, used as the reference point for judging whether physics residuals improve the result; it is not eligible as the project's final model even when its field error is lowest. 中文：只用场标签误差训练得到的替代模型，用来作为判断物理残差是否带来改进的基准；即使场误差最低，也不能作为本项目最终模型。
+_Avoid_: Final model, physics-informed model, untrained comparison
+
+**Physics-informed surrogate model**:
+A surrogate model trained with both field-label supervision and a nonzero physics residual term, required for final model selection in this project. 中文：同时使用场标签监督和非零物理残差项训练的替代模型，是本项目最终模型选择的必要条件。
+_Avoid_: Supervised baseline, data-only model, residual-only model
+
+**Final model candidate**:
+A physics-informed surrogate model whose relative field error is competitive and whose physics residual is not materially worse than the supervised baseline. 中文：满足物理信息训练条件的最终候选替代模型；它的相对场误差应有竞争力，物理残差不能明显差于监督基线。
+_Avoid_: Supervised baseline winner, lowest-median-only model, data-only final model
 
 **Training-side channel standardization**:
 A reversible training-only scaling of each exported field channel using dataset-level statistics, leaving the HDF5 field values in their original FDTD scale. 中文：训练侧按整份数据集的统计量对每个导出场通道做可逆标准化，HDF5 中的场值仍保持原始 FDTD 尺度。
@@ -183,6 +191,14 @@ _Avoid_: Accuracy, classification score, raw RMSE
 **Full-domain physics residual**:
 A physics residual evaluated over the whole exported monitor region before any clean-interior masking is applied. 中文：在导出的整个监视区域上计算的物理残差，暂不排除光源附近、材料边界或区域边缘。
 _Avoid_: Masked residual, clean-interior residual
+
+**Masked physics residual**:
+A physics residual evaluated only on selected grid points that are valid for the intended Maxwell-equation check. 中文：只在经过掩膜筛选后的网格点上计算的物理残差，用于避免把源平面、监视区域边缘或材料界面附近的离散误差混入同一个平均值。
+_Avoid_: Full-domain residual, unmasked residual
+
+**Clean-interior region**:
+The subset of an exported monitor region that keeps the full-domain scope but excludes source-plane neighborhoods, monitor-region edges, and material-interface bands before evaluating a masked physics residual. 中文：用于 masked physics residual 的干净内部区域；它保留 full-domain 的整体范围，但排除光源平面附近、监视区域边缘以及材料界面带。
+_Avoid_: Whole monitor region, after-lens monitor, focal-region monitor
 
 **Maxwell curl residual**:
 A first-order physics residual that checks the coupled curl relationships among the predicted `Hx`, `Hy`, and `Ez` steady-state complex fields. 中文：一种一阶物理残差，用来检查预测的 `Hx`、`Hy` 与 `Ez` 复数稳态场之间的旋度耦合关系。
