@@ -9,6 +9,7 @@ import pytest
 torch = pytest.importorskip("torch")  # skips when PyTorch is absent
 
 from maxwell_train.physics import (  # noqa: E402
+    build_clean_interior_mask,
     reconstruct_complex_fields,
     finite_difference_x,
     finite_difference_y,
@@ -186,6 +187,53 @@ def test_residual_accepts_batch():
     )
 
     assert residual.shape == (3,)
+
+
+def test_clean_interior_mask_excludes_edges_source_plane_and_material_interfaces():
+    epsilon = torch.ones((1, 12, 16), dtype=torch.float32)
+    epsilon[:, 3:9, 8:13] = 2.25
+
+    mask = build_clean_interior_mask(
+        epsilon,
+        resolution=10,
+        source_position_x_um=-0.5,
+        edge_exclusion_um=0.1,
+        source_exclusion_um=0.1,
+        interface_exclusion_um=0.1,
+    )
+
+    assert mask.shape == epsilon.shape
+    assert mask.dtype == torch.bool
+    assert not mask[:, 0, :].any()
+    assert not mask[:, -1, :].any()
+    assert not mask[:, :, 0].any()
+    assert not mask[:, :, -1].any()
+
+    x = (torch.arange(16, dtype=torch.float32) - (16 - 1) / 2.0) / 10.0
+    source_column = int(torch.argmin(torch.abs(x - (-0.5))))
+    assert not mask[0, :, source_column].any()
+
+    # The material-interface band is excluded, while smooth interior points away
+    # from all exclusions remain available for masked residual aggregation.
+    assert not mask[0, 6, 8]
+    assert not mask[0, 6, 12]
+    assert mask[0, 10, 5]
+    assert mask[0, 6, 10]
+
+
+def test_clean_interior_mask_rejects_near_empty_masks():
+    epsilon = torch.ones((1, 8, 10), dtype=torch.float32)
+
+    with pytest.raises(ValueError, match="clean-interior mask"):
+        build_clean_interior_mask(
+            epsilon,
+            resolution=10,
+            source_position_x_um=0.0,
+            edge_exclusion_um=0.4,
+            source_exclusion_um=0.3,
+            interface_exclusion_um=0.0,
+            min_valid_fraction=0.2,
+        )
 
 
 def test_residual_accepts_raw_scale_after_inverse_standardization():

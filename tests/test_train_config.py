@@ -8,6 +8,7 @@ from maxwell_train.config import (
     load_train_config,
     SUPPORTED_INPUT_CHANNELS,
     SUPPORTED_MODEL_NAMES,
+    SUPPORTED_PHYSICS_LOSSES,
 )
 
 TRAIN_CONFIG = Path("configs/train_unet_lphys_0.yaml")
@@ -534,6 +535,139 @@ def test_supported_channel_and_model_vocabularies():
         "incident_hy_imag",
     }
     assert SUPPORTED_MODEL_NAMES == {"unet"}
+    assert SUPPORTED_PHYSICS_LOSSES == {"none", "full_domain_curl", "masked_curl"}
+
+
+def test_masked_physics_loss_defaults_clean_interior_widths(tmp_path: Path):
+    config_yaml = tmp_path / "masked_loss_defaults.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+              lambda_physics: 3.0e-4
+              physics_loss: masked_curl
+              masked_physics_residual: {}
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_train_config(config_yaml)
+
+    assert config.loss.physics_loss == "masked_curl"
+    assert config.loss.masked_physics_residual.edge_exclusion_um == 0.1
+    assert config.loss.masked_physics_residual.source_exclusion_um == 0.3
+    assert config.loss.masked_physics_residual.interface_exclusion_um == 0.1
+
+
+def test_rejects_negative_mask_exclusion_width(tmp_path: Path):
+    config_yaml = tmp_path / "negative_mask_width.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+              lambda_physics: 3.0e-4
+              physics_loss: masked_curl
+              masked_physics_residual:
+                edge_exclusion_um: -0.1
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="edge_exclusion_um"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_mask_settings_with_full_domain_physics_loss(tmp_path: Path):
+    config_yaml = tmp_path / "full_domain_with_mask.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 20
+              seed: 42
+            loss:
+              lambda_data: 1.0
+              lambda_physics: 3.0e-4
+              physics_loss: full_domain_curl
+              masked_physics_residual:
+                edge_exclusion_um: 0.1
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="masked_physics_residual.*masked_curl"):
+        load_train_config(config_yaml)
 
 
 def test_train_config_does_not_import_meep_backend():

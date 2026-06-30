@@ -31,9 +31,110 @@ from __future__ import annotations
 import math
 
 import torch
+import torch.nn.functional as F
 
 # HDF5 field channel contract (CONTEXT.md: Field channel order).
 _HX_REAL, _HX_IMAG, _HY_REAL, _HY_IMAG, _EZ_REAL, _EZ_IMAG = range(6)
+
+
+def _width_um_to_cells(width_um: float, *, resolution: int) -> int:
+    if width_um < 0:
+        raise ValueError("mask exclusion widths must be non-negative")
+    return int(math.ceil(float(width_um) * float(resolution)))
+
+
+def build_clean_interior_mask(
+    epsilon: torch.Tensor,
+    *,
+    resolution: int,
+    source_position_x_um: float | torch.Tensor,
+    edge_exclusion_um: float = 0.1,
+    source_exclusion_um: float = 0.3,
+    interface_exclusion_um: float = 0.1,
+    min_valid_fraction: float = 0.01,
+) -> torch.Tensor:
+    """Boolean full-grid mask for clean-interior physics residual evaluation.
+
+    The mask starts from the full-domain monitor grid and excludes monitor-edge
+    bands, source-plane neighborhoods, and material-interface bands. Widths are
+    supplied in micrometres and converted using the case's Meep resolution
+    (pixels per micrometre). ``epsilon`` has shape ``[B, Ny, Nx]`` or
+    ``[Ny, Nx]``; the return shape matches the batched/full-grid epsilon shape.
+    """
+    squeezed = False
+    if epsilon.dim() == 2:
+        epsilon = epsilon.unsqueeze(0)
+        squeezed = True
+    if epsilon.dim() != 3:
+        raise ValueError(f"epsilon must have shape [B, Ny, Nx] or [Ny, Nx]; got {epsilon.shape}")
+    if resolution <= 0:
+        raise ValueError("resolution must be positive")
+    if not (0.0 <= min_valid_fraction <= 1.0):
+        raise ValueError("min_valid_fraction must be in [0.0, 1.0]")
+
+    batch, ny, nx = epsilon.shape
+    edge_cells = _width_um_to_cells(edge_exclusion_um, resolution=resolution)
+    source_cells = _width_um_to_cells(source_exclusion_um, resolution=resolution)
+    interface_cells = _width_um_to_cells(interface_exclusion_um, resolution=resolution)
+
+    mask = torch.ones((batch, ny, nx), dtype=torch.bool, device=epsilon.device)
+
+    if edge_cells > 0:
+        if edge_cells * 2 >= ny or edge_cells * 2 >= nx:
+            mask[:] = False
+        else:
+            mask[:, :edge_cells, :] = False
+            mask[:, -edge_cells:, :] = False
+            mask[:, :, :edge_cells] = False
+            mask[:, :, -edge_cells:] = False
+
+    if source_cells > 0:
+        x_um = (
+            torch.arange(nx, dtype=torch.float32, device=epsilon.device)
+            - (nx - 1) / 2.0
+        ) / float(resolution)
+        source_x = torch.as_tensor(
+            source_position_x_um, dtype=torch.float32, device=epsilon.device
+        ).reshape(-1)
+        if source_x.numel() == 1:
+            source_x = source_x.expand(batch)
+        if source_x.numel() != batch:
+            raise ValueError(
+                f"source_position_x_um must be scalar or length {batch}; got {source_x.numel()}"
+            )
+        source_columns = torch.argmin(torch.abs(x_um[None, :] - source_x[:, None]), dim=1)
+        cols = torch.arange(nx, device=epsilon.device)
+        source_band = torch.abs(cols[None, :] - source_columns[:, None]) <= source_cells
+        mask &= ~source_band[:, None, :]
+
+    if interface_cells > 0:
+        interface = torch.zeros_like(mask)
+        changed_y = epsilon[:, 1:, :] != epsilon[:, :-1, :]
+        interface[:, 1:, :] |= changed_y
+        interface[:, :-1, :] |= changed_y
+        changed_x = epsilon[:, :, 1:] != epsilon[:, :, :-1]
+        interface[:, :, 1:] |= changed_x
+        interface[:, :, :-1] |= changed_x
+        kernel = 2 * interface_cells + 1
+        interface_band = F.max_pool2d(
+            interface.float().unsqueeze(1),
+            kernel_size=kernel,
+            stride=1,
+            padding=interface_cells,
+        ).squeeze(1) > 0
+        mask &= ~interface_band
+
+    valid_counts = mask.flatten(1).sum(dim=1)
+    min_valid_points = max(1, int(math.ceil(ny * nx * min_valid_fraction)))
+    if bool((valid_counts < min_valid_points).any()):
+        raise ValueError(
+            "clean-interior mask has too few valid points; reduce exclusion widths "
+            f"or inspect source/interface geometry (minimum {min_valid_points})"
+        )
+
+    if squeezed:
+        return mask.squeeze(0)
+    return mask
 
 
 def reconstruct_complex_fields(fields: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
