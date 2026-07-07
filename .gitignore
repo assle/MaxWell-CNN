@@ -4,7 +4,7 @@
 __pycache__/
 *.py[cod]
 
-data/
+#data/
 artifacts/
 *.h5
 *.pt
