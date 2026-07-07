@@ -11,10 +11,10 @@ from maxwell_train.config import (
     SUPPORTED_PHYSICS_LOSSES,
 )
 
-TRAIN_CONFIG = Path("configs/train_unet_lphys_0.yaml")
+TRAIN_CONFIG = Path("configs/train_unet_heprior_lphys_0.yaml")
 
 
-def test_loads_train_unet_v1_config():
+def test_loads_current_recommended_train_config():
     config = load_train_config(TRAIN_CONFIG)
 
     assert isinstance(config, TrainConfig)
@@ -32,10 +32,14 @@ def test_loads_train_unet_v1_config():
         "cos_incident_angle",
         "incident_ez_real",
         "incident_ez_imag",
+        "incident_hx_real",
+        "incident_hx_imag",
+        "incident_hy_real",
+        "incident_hy_imag",
     ]
 
     assert config.model.name == "unet"
-    assert config.model.in_channels == 6
+    assert config.model.in_channels == 10
     assert config.model.out_channels == 6
     assert config.model.base_channels == 32
     assert config.model.depth == 4
@@ -49,7 +53,7 @@ def test_loads_train_unet_v1_config():
     assert config.loss.lambda_physics == 0.0
 
     assert config.outputs.run_root == "runs"
-    assert config.outputs.run_label == "supervised_baseline_lphys0"
+    assert config.outputs.run_label == "heprior_supervised_baseline_lphys0"
     assert config.outputs.plot is True
     assert config.outputs.dataset_hash is True
 
@@ -791,6 +795,40 @@ def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
         assert config.loss.masked_physics_residual.source_exclusion_um == 0.3
         assert config.loss.masked_physics_residual.interface_exclusion_um == 0.1
         assert config.outputs.run_label == f"heprior_masked_physics_sweep_{label_token}"
+
+
+def test_heprior_maskmetrics_configs_only_enable_masked_residual_reporting():
+    expected = {
+        "configs/train_unet_heprior_lphys_0_maskmetrics.yaml": (
+            "configs/train_unet_heprior_lphys_0.yaml",
+            "heprior_supervised_baseline_lphys0_maskmetrics",
+        ),
+        "configs/train_unet_heprior_lphys_1e-5_maskmetrics.yaml": (
+            "configs/train_unet_heprior_lphys_1e-5.yaml",
+            "heprior_physics_sweep_lphys1e-5_maskmetrics",
+        ),
+    }
+
+    for maskmetrics_path, (source_path, run_label) in expected.items():
+        source = load_train_config(source_path)
+        config = load_train_config(maskmetrics_path)
+
+        assert config.dataset == source.dataset
+        assert config.split == source.split
+        assert config.inputs == source.inputs
+        assert config.model == source.model
+        assert config.training == source.training
+        assert config.loss == source.loss
+        assert config.outputs.run_root == source.outputs.run_root
+        assert config.outputs.plot == source.outputs.plot
+        assert config.outputs.dataset_hash == source.outputs.dataset_hash
+        assert config.outputs.run_label == run_label
+
+        masked_metrics = config.metrics.masked_physics_residual
+        assert masked_metrics.enabled is True
+        assert masked_metrics.edge_exclusion_um == 0.1
+        assert masked_metrics.source_exclusion_um == 0.3
+        assert masked_metrics.interface_exclusion_um == 0.1
 
 
 def test_train_config_does_not_import_meep_backend():

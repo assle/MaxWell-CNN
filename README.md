@@ -71,10 +71,14 @@ The first training CLI runs a U-Net supervised baseline by default (`lambda_phys
 When PyTorch can see CUDA, training automatically runs on the GPU; otherwise it falls back to CPU.
 
 ```bash
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_lphys_0.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lphys_0.yaml
 ```
 
 Each invocation is one **Training run**: it trains a U-Net surrogate on a fixed-shape FDTD dataset, records per-epoch metrics, selects a best checkpoint by validation relative field error, evaluates the held-out test split only after training, and writes everything to one unique, non-overwritten run directory (ADR-0006).
+
+The root `configs/` directory is kept as the current recommended entry surface.
+Older sweep configs live under `configs/archive/`, and short smoke/debug configs
+live under `configs/debug/`.
 
 ### Train / Validation / Test Roles
 

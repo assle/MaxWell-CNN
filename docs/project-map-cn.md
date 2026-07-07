@@ -226,10 +226,10 @@ incident Ez prior
 代表配置：
 
 ```text
-configs/train_unet_lphys_0.yaml
-configs/train_unet_lphys_1e-4.yaml
-configs/train_unet_lphys_3e-4.yaml
-configs/train_unet_lphys_1e-3.yaml
+configs/archive/train_unet_lphys_0.yaml
+configs/archive/train_unet_lphys_1e-4.yaml
+configs/archive/train_unet_lphys_3e-4.yaml
+configs/archive/train_unet_lphys_1e-3.yaml
 ...
 ```
 
@@ -255,10 +255,10 @@ incident_hy_imag
 ```text
 configs/train_unet_heprior_lphys_0.yaml
 configs/train_unet_heprior_lphys_1e-5.yaml
-configs/train_unet_heprior_lphys_3e-5.yaml
-configs/train_unet_heprior_lphys_1e-4.yaml
-configs/train_unet_heprior_lphys_3e-4.yaml
-configs/train_unet_heprior_lphys_1e-3.yaml
+configs/archive/train_unet_heprior_lphys_3e-5.yaml
+configs/archive/train_unet_heprior_lphys_1e-4.yaml
+configs/archive/train_unet_heprior_lphys_3e-4.yaml
+configs/archive/train_unet_heprior_lphys_1e-3.yaml
 ```
 
 这些实验回答的是：

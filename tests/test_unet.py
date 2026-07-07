@@ -114,7 +114,7 @@ def test_model_gradients_flow():
 def test_model_builds_from_train_unet_v1_config():
     from maxwell_train.config import load_train_config
 
-    cfg = load_train_config("configs/train_unet_lphys_0.yaml")
+    cfg = load_train_config("configs/train_unet_heprior_lphys_0.yaml")
     model = UNet(
         in_channels=cfg.model.in_channels,
         out_channels=cfg.model.out_channels,
