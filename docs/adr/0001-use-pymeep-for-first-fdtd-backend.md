@@ -1,13 +1,3 @@
-# Use PyMeep for the first FDTD backend
+# 首个 FDTD backend 使用 PyMeep
 
-The first FDTD generator uses PyMeep as the simulation backend because it provides a mature open-source FDTD engine with Python bindings and supports the 2D lens simulations needed for the initial dataset. This avoids building a solver from scratch while still keeping the project scriptable for dataset generation.
-
-## Considered Options
-
-- Use PyMeep.
-- Build a custom FDTD solver.
-- Use a commercial solver workflow.
-
-## Consequences
-
-The FDTD environment is separate from the training environment because PyMeep is installed through conda-forge and may not be available on every training machine.
+第一个 FDTD 生成器使用 PyMeep 作为仿真 backend，因为它提供成熟的开源 FDTD 引擎与 Python 绑定，并支持初始数据集所需的 2D 透镜仿真。这样既能避免从零搭建求解器，又能让项目以脚本方式生成数据集。

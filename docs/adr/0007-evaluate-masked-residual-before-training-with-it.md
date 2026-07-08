@@ -1,12 +1,3 @@
-# Evaluate masked residual before training with it
+# 先评估 masked residual 再用它训练
 
-The first masked physics residual milestone will add a clean-interior residual as an evaluation metric before using it as the `lambda_physics` training loss. This separates two concerns that would otherwise be confounded: whether full-domain residuals are dominated by source-plane, monitor-edge, or material-interface artifacts, and whether changing the training objective improves the surrogate model. Existing supervised and physics-informed checkpoints should be compared with the masked metric first; only if that metric proves useful should it replace or augment the training-side physics loss.
-
-## Considered Options
-
-- Add masked physics residual as an evaluation metric first.
-- Replace the training physics loss with masked physics residual immediately.
-
-## Consequences
-
-The next implementation should preserve current training-loss semantics and extend metrics/reporting first. Training-loss changes require a later decision after masked residual comparisons show whether nonzero-physics models are more Maxwell-consistent on clean-interior regions.
+第一个 masked physics residual 里程碑会先把 clean-interior residual 作为评估指标加入，再将其用作 `lambda_physics` 训练损失。这把两个否则会被混淆的关注点分开：full-domain residual 是否被 source 平面、监视区域边缘或材料界面的伪影主导，以及改变训练目标是否能改进替代模型。应先用 masked 指标比较既有的监督与 physics-informed checkpoint；只有该指标证明有用，才让它替换或增强训练侧物理损失。

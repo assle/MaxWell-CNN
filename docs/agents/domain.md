@@ -1,18 +1,18 @@
-# Domain Docs
+# 领域文档（Domain Docs）
 
-How engineering skills should consume this repo's domain documentation when exploring the codebase.
+engineering skills 在探索代码库时如何消费本仓库的领域文档。
 
-## Before exploring, read these
+## 探索前先读取
 
-- The repo root **`CONTEXT.md`**, or
-- The repo root **`CONTEXT-MAP.md`** if it exists. It points to one `CONTEXT.md` per context; read each file relevant to the current task.
-- **`docs/adr/`**. Read ADRs relevant to the area being changed. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- 仓库根目录的 **`CONTEXT.md`**；或
+- 若存在仓库根目录的 **`CONTEXT-MAP.md`**，它指向每个 context 的一个 `CONTEXT.md`；读取与当前任务相关的每个文件。
+- **`docs/adr/`**。读取与待改动区域相关的 ADR。多 context 仓库还需检查 `src/<context>/docs/adr/` 中 context 范围的决策。
 
-If these files do not exist, continue silently. Do not mark them as missing and do not eagerly suggest creating them. Producer skills, such as `/grill-with-docs`, can create them when project terms or decisions have actually been resolved.
+若这些文件不存在，静默继续。不要把它们标记为缺失，也不要急于建议创建。生产者 skill（如 `/grill-with-docs`）可在项目术语或决策真正被解决时再创建它们。
 
-## File structure
+## 文件结构
 
-Single-context repo:
+单 context 仓库：
 
 ```text
 /
@@ -23,7 +23,7 @@ Single-context repo:
 `-- src/
 ```
 
-Multi-context repo:
+多 context 仓库：
 
 ```text
 /
@@ -38,14 +38,14 @@ Multi-context repo:
         `-- docs/adr/
 ```
 
-## Use the glossary's vocabulary
+## 使用 glossary 的词汇
 
-When naming a domain concept in an issue title, refactor proposal, hypothesis, or test name, use the term defined in `CONTEXT.md`. Do not drift to synonyms that the glossary explicitly avoids.
+在 issue 标题、重构提案、假设或测试名中命名领域概念时，使用 `CONTEXT.md` 中定义的术语。不要漂移到 glossary 明确避免的同义词。
 
-If the concept you need is not in the glossary, treat that as a signal: either the proposed language is not part of the project yet, or the glossary has a real gap to resolve.
+若你需要的概念不在 glossary 中，把它当作一个信号：要么所提议的语言还不属于本项目，要么 glossary 确实存在需要填补的缺口。
 
-## Flag ADR conflicts
+## 标记 ADR 冲突
 
-If an output conflicts with an existing ADR, call that out explicitly instead of silently overriding it:
+若某个输出与既有 ADR 冲突，明确指出，而不是静默覆盖它：
 
-> Contradicts ADR-0007 (event-sourced orders), but may be worth reopening because...
+> 与 ADR-0007（event-sourced orders）冲突，但可能值得重新讨论，因为……

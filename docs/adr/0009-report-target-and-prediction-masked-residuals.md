@@ -1,12 +1,3 @@
-# Report target and prediction masked residuals
+# 同时报告 target 与 prediction 的 masked residual
 
-Masked physics residual reporting will include both the model prediction residual and the FDTD target-field residual under the same clean-interior mask. The target-field residual is the numerical floor of the current finite-difference residual implementation, so prediction residuals should be interpreted relative to it rather than as an absolute zero target.
-
-## Considered Options
-
-- Report only the model prediction masked residual.
-- Report both model prediction and FDTD target masked residuals.
-
-## Consequences
-
-Metrics and summaries should name prediction and target residuals separately. A later training-loss change should avoid treating zero as the only meaningful masked-residual optimum until the target-field residual has been measured on the same dataset and mask settings.
+masked physics residual 报告将同时包含模型预测残差与 FDTD target 场残差，二者使用同一个 clean-interior 掩膜。target 场残差是当前有限差分残差实现的数值下限，因此预测残差应相对它来解读，而不是当作绝对零目标。

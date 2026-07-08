@@ -1,13 +1,3 @@
-# Start with 2D TMz symmetric biconvex lens cases
+# 先从 2D TMz 对称双凸透镜样本开始
 
-The first simulation scope is limited to 2D TMz cases for a symmetric biconvex dielectric lens. This keeps the geometry, source, and exported fields small enough to validate end to end before expanding to additional lens families, polarizations, materials, or 3D simulations.
-
-## Considered Options
-
-- Start with one constrained 2D TMz biconvex-lens scope.
-- Generalize immediately to multiple geometries and polarizations.
-- Start directly with 3D simulations.
-
-## Consequences
-
-The first dataset exports `Hx`, `Hy`, and `Ez` rather than a general field-component set.
+第一版仿真范围限定为对称双凸介质透镜的 2D TMz 样本。这样可以把几何、光源和导出场控制在足够小的规模，先端到端验证通过，再扩展到更多透镜族、极化、材料或 3D 仿真。

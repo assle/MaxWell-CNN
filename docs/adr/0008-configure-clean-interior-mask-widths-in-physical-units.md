@@ -1,12 +1,3 @@
-# Configure clean-interior mask widths in physical units
+# 用物理单位配置 clean-interior 掩膜宽度
 
-Clean-interior mask exclusion widths will be exposed in micrometre units rather than grid-pixel counts. The project already defines simulation geometry, source placement, wavelength, aperture, PML thickness, and monitor regions in micrometres, so configuring `edge_exclusion_um`, `source_exclusion_um`, and `interface_exclusion_um` keeps masked physics residual semantics stable when `resolution` changes.
-
-## Considered Options
-
-- Configure clean-interior exclusion widths in micrometres and convert them to grid cells from each simulation case's resolution.
-- Configure clean-interior exclusion widths directly in pixels.
-
-## Consequences
-
-Masked residual code must derive pixel bands from per-case metadata instead of treating mask widths as shape-only constants. Reports should describe mask widths in micrometres so experiments remain comparable across resolutions.
+clean-interior 掩膜的排除宽度以微米单位给出，而非网格像素数。项目已经用微米定义仿真几何、光源位置、波长、口径、PML 厚度与监视区域，因此把 `edge_exclusion_um`、`source_exclusion_um` 与 `interface_exclusion_um` 也配置成微米，可使 masked physics residual 的语义在 `resolution` 变化时保持稳定。
