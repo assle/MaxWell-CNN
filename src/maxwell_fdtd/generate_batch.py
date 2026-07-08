@@ -1,13 +1,8 @@
-"""Batch generation for first-version FDTD parameter sweeps.
+"""第一版 FDTD 参数扫描的批量生成。
 
-Loads a batch config, expands a deterministic :term:`Parameter sweep` into validated
-``Simulation case`` configs, and runs them through the existing Meep backend,
-appending each successful case to one multi-case HDF5 file (ADR-0003).
+加载 batch 配置，把确定性的 :term:`Parameter sweep` 展开为已校验的 ``Simulation case`` 配置，经现有 Meep 后端运行，把每个成功 case 追加到一个多 case HDF5 文件（ADR-0003）。
 
-The default runtime remains single process and sequential. Passing ``--workers N``
-uses multiple worker processes for FDTD extraction while keeping final HDF5 writes
-in the main process. Strict validation, no resume, and no overwrite are preserved:
-if the target HDF5 already exists the command fails before invoking Meep.
+默认运行仍为单进程顺序执行。传 ``--workers N`` 用多个 worker 进程做 FDTD 提取，而最终 HDF5 写入留在主进程。保持严格校验、无 resume、无覆盖：若目标 HDF5 已存在，命令在调用 Meep 前即失败。
 """
 from __future__ import annotations
 

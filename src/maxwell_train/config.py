@@ -1,12 +1,8 @@
-"""Training config schema for the first-version surrogate workflow.
+"""第一版替代模型流程的训练配置 schema。
 
-Defines the YAML-loaded configuration that one training run consumes: dataset
-path, parameter-held-out split, declared input channels, U-Net model settings,
-optimizer settings, supervised + physics loss weights, and output paths.
+定义一次 training run 消耗的 YAML 配置：数据集路径、参数留出切分、声明的输入通道、U-Net 模型设置、优化器设置、监督 + 物理损失权重、输出路径。
 
-Training code lives behind a separate module boundary from FDTD generation
-(ADR-0005); this module must not import the Meep backend. It only depends on
-PyYAML and the standard library.
+训练代码位于与 FDTD 生成分离的模块边界之后（ADR-0005）；本模块不得 import Meep 后端，仅依赖 PyYAML 与标准库。
 """
 from __future__ import annotations
 
@@ -16,8 +12,10 @@ from typing import Any
 
 import yaml
 
+from maxwell_train.fields import NUM_FIELD_CHANNELS
 
-# First-version input channel vocabulary (Confirmed Design in the training plan).
+
+# 第一版输入通道词汇表（训练计划中已确认的设计）。
 SUPPORTED_INPUT_CHANNELS = {
     "epsilon",
     "wavelength",
@@ -31,15 +29,14 @@ SUPPORTED_INPUT_CHANNELS = {
     "incident_hy_imag",
 }
 
-# First-version model vocabulary. FNO/transformer/paper architectures are a
-# non-goal for the first training milestone.
+# 第一版模型词汇表。FNO/transformer/paper 架构不是首个训练里程碑的目标。
 SUPPORTED_MODEL_NAMES = {"unet"}
 
-# First-version split strategy vocabulary.
+# 第一版切分策略词汇表。
 SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out"}
 
-# Physics-loss vocabulary. Missing legacy configs are resolved from
-# lambda_physics: zero -> none, nonzero -> full_domain_curl.
+# 物理损失词汇表。缺失的 legacy 配置按 lambda_physics 推断：
+# 0 -> none，非零 -> full_domain_curl。
 SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
 
 
@@ -80,17 +77,25 @@ class TrainingConfig:
 
 @dataclass(frozen=True)
 class MaskedPhysicsResidualConfig:
+    """clean-interior 掩膜排除宽度的共享配置（loss 与 metrics 共用同一组字段）。
+
+    三组排除宽度（边缘、光源平面、材料界面）以微米为单位；loss 侧是否构造掩膜
+    由 ``loss.physics_loss == "masked_curl"`` 决定，因此不需要 enabled 开关。
+    metrics 侧通过子类 MaskedPhysicsResidualMetricsConfig 额外增加 enabled。
+    """
     edge_exclusion_um: float = 0.1
     source_exclusion_um: float = 0.3
     interface_exclusion_um: float = 0.1
 
 
 @dataclass(frozen=True)
-class MaskedPhysicsResidualMetricsConfig:
+class MaskedPhysicsResidualMetricsConfig(MaskedPhysicsResidualConfig):
+    """metrics 侧掩膜配置：在共享排除宽度上增加 enabled 开关。
+
+    enabled 控制是否在评估时报告 masked_pred_residual / masked_target_residual；
+    loss 侧的掩膜构造不读取本字段。
+    """
     enabled: bool = False
-    edge_exclusion_um: float = 0.1
-    source_exclusion_um: float = 0.3
-    interface_exclusion_um: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -112,13 +117,9 @@ class LossConfig:
 
 @dataclass(frozen=True)
 class OutputsConfig:
-    """Training run output contract (ADR-0006).
+    """Training run 输出契约（ADR-0006）。
 
-    A Training run writes to a unique, non-overwritten directory under
-    ``run_root`` rather than to reusable ``checkpoint_dir`` / ``metrics_path``
-    slots. ``run_label`` is an optional human-readable tag folded into the run
-    directory name; ``plot`` and ``dataset_hash`` toggle optional output
-    behavior and default on.
+    一次 training run 写入 ``run_root`` 下唯一、不覆盖的目录，而非可复用的 ``checkpoint_dir`` / ``metrics_path`` 槽位。``run_label`` 是可选的人类可读标签，折入 run 目录名；``plot`` 与 ``dataset_hash`` 切换可选输出行为，默认开启。
     """
 
     run_root: str
@@ -127,7 +128,7 @@ class OutputsConfig:
     dataset_hash: bool = True
 
 
-# Output fields from the pre-ADR-0006 contract that are no longer accepted.
+# pre-ADR-0006 契约中已不再接受的输出字段。
 _REJECTED_OUTPUT_FIELDS = ("checkpoint_dir", "metrics_path")
 
 
@@ -147,6 +148,15 @@ def _require(mapping: dict[str, Any], key: str, context: str) -> Any:
     if key not in mapping:
         raise ValueError(f"missing required field {context!r}.{key}")
     return mapping[key]
+
+
+def _validate_mask_exclusions(mask: MaskedPhysicsResidualConfig, context: str) -> None:
+    """校验三组排除宽度非负；loss 与 metrics 共用，避免重复校验逻辑。"""
+    for field_name in ("edge_exclusion_um", "source_exclusion_um", "interface_exclusion_um"):
+        if getattr(mask, field_name) < 0:
+            raise ValueError(
+                f"{context}.masked_physics_residual.{field_name} must be non-negative"
+            )
 
 
 def load_train_config(path: str | Path) -> TrainConfig:
@@ -287,24 +297,8 @@ def validate_train_config(config: TrainConfig) -> None:
             "loss.physics_loss 'none' requires lambda_physics to be 0.0; "
             "use full_domain_curl or masked_curl for a nonzero physics loss"
         )
-    mask = config.loss.masked_physics_residual
-    for field_name, value in (
-        ("edge_exclusion_um", mask.edge_exclusion_um),
-        ("source_exclusion_um", mask.source_exclusion_um),
-        ("interface_exclusion_um", mask.interface_exclusion_um),
-    ):
-        if value < 0:
-            raise ValueError(f"masked_physics_residual.{field_name} must be non-negative")
-    metrics_mask = config.metrics.masked_physics_residual
-    for field_name, value in (
-        ("edge_exclusion_um", metrics_mask.edge_exclusion_um),
-        ("source_exclusion_um", metrics_mask.source_exclusion_um),
-        ("interface_exclusion_um", metrics_mask.interface_exclusion_um),
-    ):
-        if value < 0:
-            raise ValueError(
-                f"metrics.masked_physics_residual.{field_name} must be non-negative"
-            )
+    _validate_mask_exclusions(config.loss.masked_physics_residual, "loss")
+    _validate_mask_exclusions(config.metrics.masked_physics_residual, "metrics")
 
     if not (0.0 <= config.split.validation_fraction < 1.0):
         raise ValueError(
@@ -318,7 +312,7 @@ def validate_train_config(config: TrainConfig) -> None:
             f"declared input channels ({len(config.inputs.channels)})"
         )
 
-    if config.model.out_channels != 6:
+    if config.model.out_channels != NUM_FIELD_CHANNELS:
         raise ValueError(
             "model.out_channels must be 6 to match the HDF5 field channel contract "
             "(hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag)"

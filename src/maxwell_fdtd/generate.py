@@ -18,11 +18,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def metadata_for_config(config: FDTDConfig, *, case_id: int | None = None) -> dict[str, Any]:
-    """Build the per-case metadata dict shared by single-case and batch writers.
+    """构造单 case 与 batch writer 共用的 per-case metadata dict。
 
-    Schema-wide constants stay as scalar values that the HDF5 writers promote to
-    file-level attributes; per-case scalars are grouped columnarly (ADR-0003).
-    ``case_id`` is included only for batch rows.
+    schema 级常量保持为标量，由 HDF5 writer 提升为文件级属性；per-case 标量按列式分组（ADR-0003）。``case_id`` 仅 batch 行包含。
     """
     metadata: dict[str, Any] = {
         "wavelength_um": config.source.wavelength_um,

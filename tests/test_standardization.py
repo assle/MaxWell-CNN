@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from maxwell_train.standardization import (
-    FIELD_CHANNEL_ORDER,
+    FIELD_COMPONENT_ORDER,
     FieldChannelStandardizer,
 )
 
@@ -22,7 +22,7 @@ def _make_fields(n: int = 8, ny: int = 6, nx: int = 8, seed: int = 0) -> np.ndar
 
 
 def test_field_channel_order_constant():
-    assert FIELD_CHANNEL_ORDER == (
+    assert FIELD_COMPONENT_ORDER == (
         "hx_real",
         "hx_imag",
         "hy_real",
@@ -30,7 +30,7 @@ def test_field_channel_order_constant():
         "ez_real",
         "ez_imag",
     )
-    assert len(FIELD_CHANNEL_ORDER) == 6
+    assert len(FIELD_COMPONENT_ORDER) == 6
 
 
 def test_fit_computes_dataset_level_per_channel_statistics():

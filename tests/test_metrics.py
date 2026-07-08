@@ -18,7 +18,6 @@ from maxwell_train.metrics import (  # noqa: E402
     relative_field_error_per_case,
     split_summary,
     per_channel_split_summary,
-    summarize_metrics,
     _json_clean,
 )
 
@@ -213,24 +212,6 @@ def test_json_clean_converts_numpy_scalars():
     assert out == {"a": 0.25, "b": 3, "c": [1.0, 2.0]}
     # Must be JSON-serializable.
     json.dumps(out)
-
-
-def test_summarize_metrics_with_relative_error_is_json_serializable():
-    pred = torch.stack([_case(seed=1), _case(seed=3)], dim=0)
-    target = torch.stack([_case(seed=2), _case(seed=4)], dim=0)
-    epsilon = torch.ones((2, 4, 5), dtype=torch.float32)
-    test_metrics = evaluate_split(
-        pred, target, epsilon=epsilon, wavelength_um=1.0, resolution=40
-    )
-
-    summary = summarize_metrics(
-        {"test": test_metrics}, lambda_data=1.0, lambda_physics=0.0
-    )
-
-    text = json.dumps(summary, sort_keys=True)
-    restored = json.loads(text)
-    assert "relative_field_error" in restored["test"]
-    assert "per_channel_relative_field_error" in restored["test"]
 
 
 def test_metrics_module_does_not_import_meep_backend():

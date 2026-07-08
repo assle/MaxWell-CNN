@@ -1,18 +1,10 @@
-"""Training run output management (ADR-0006).
+"""Training run 输出管理（ADR-0006）。
 
-Owns the unique, non-overwritten Training run directory created by every
-training CLI invocation: directory naming, source/resolved config snapshots,
-and the run manifest (status, git provenance, dataset metadata).
+掌管每次训练 CLI 调用创建的唯一、不覆盖的 Training run 目录：目录命名、source/resolved 配置快照、run manifest（状态、git 来源、数据集元数据）。
 
-A Training run directory is named from the start timestamp, model name, dataset
-stem, training seed, ``lambda_physics``, and an optional ``run_label``. The
-directory and its partial outputs are never deleted; a run that raises is left
-in place and marked ``failed`` in ``manifest.json`` so failed runs stay
-inspectable.
+Training run 目录名由起始时间戳、模型名、数据集 stem、训练 seed、``lambda_physics``、可选 ``run_label`` 组成。目录及其部分产物从不删除；抛异常的 run 原地保留并在 ``manifest.json`` 标记为 ``failed``，使失败 run 仍可检查。
 
-Training code lives behind a separate module boundary from FDTD generation
-(ADR-0005); this module must not import the Meep backend. It only depends on
-the training-side dataset loader, PyYAML, and the standard library.
+训练代码位于与 FDTD 生成分离的模块边界之后（ADR-0005）；本模块不得 import Meep 后端，仅依赖训练侧 dataset 加载器、PyYAML、标准库。
 """
 from __future__ import annotations
 
@@ -31,14 +23,13 @@ import yaml
 from maxwell_train.config import TrainConfig
 from maxwell_train.dataset import HDF5FieldDataset
 
-# sha256 is read in fixed-size chunks so very large HDF5 files do not need to
-# be held in memory.
+# sha256 按定长块读取，使超大 HDF5 文件不必整体载入内存。
 _SHA256_CHUNK_SIZE = 1 << 20  # 1 MiB
 
 
 @dataclass(frozen=True)
 class DatasetMetadata:
-    """Provenance metadata for the HDF5 dataset backing a Training run."""
+    """支撑一次 Training run 的 HDF5 数据集来源元数据。"""
 
     path: str
     file_size_bytes: int
@@ -48,10 +39,9 @@ class DatasetMetadata:
 
 
 def _format_lambda_physics(value: float) -> str:
-    """Render ``lambda_physics`` as a directory-name-safe token.
+    """把 ``lambda_physics`` 渲染为目录名安全 token。
 
-    ``0.0`` -> ``"0"``, ``0.1`` -> ``"0p1"``, ``1.5`` -> ``"1p5"``. The decimal
-    point is replaced with ``p`` so the value stays a single path component.
+    ``0.0`` -> ``"0"``、``0.1`` -> ``"0p1"``、``1.5`` -> ``"1p5"``。小数点替换为 ``p``，使该值保持为单一路径分量。
     """
     if value == int(value):
         text = str(int(value))
@@ -61,12 +51,12 @@ def _format_lambda_physics(value: float) -> str:
 
 
 def _sanitize_component(value: str) -> str:
-    """Collapse path-unsafe characters in a directory-name component."""
+    """折叠目录名分量中路径不安全的字符。"""
     return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in value)
 
 
 def collect_dataset_metadata(path: str | Path, *, compute_hash: bool) -> DatasetMetadata:
-    """Read size, optional sha256, case count, and field order from an HDF5 file."""
+    """从 HDF5 文件读取大小、可选 sha256、case 数量与场顺序。"""
     dataset_path = Path(path)
     file_size_bytes = dataset_path.stat().st_size
     sha256: str | None = None
@@ -88,10 +78,9 @@ def collect_dataset_metadata(path: str | Path, *, compute_hash: bool) -> Dataset
 
 
 def _git_info() -> dict[str, Any]:
-    """Best-effort git commit and dirty state for provenance.
+    """尽力获取 git commit 与 dirty 状态用于来源记录。
 
-    Returns ``{"commit": None, "dirty": None}`` when git is unavailable or the
-    cwd is not a repository, so non-repo runs still record a manifest.
+    当 git 不可用或 cwd 不是仓库时返回 ``{"commit": None, "dirty": None}``，使非仓库 run 仍能记录 manifest。
     """
     try:
         commit = subprocess.run(
@@ -118,7 +107,7 @@ def _git_info() -> dict[str, Any]:
 
 
 def _to_serializable(obj: Any) -> Any:
-    """Convert dataclass/tuple trees into JSON/YAML-safe lists and dicts."""
+    """把 dataclass/tuple 树转换为 JSON/YAML 安全的 list 与 dict。"""
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         return {k: _to_serializable(v) for k, v in dataclasses.asdict(obj).items()}
     if isinstance(obj, dict):
@@ -129,10 +118,9 @@ def _to_serializable(obj: Any) -> Any:
 
 
 def _json_default(obj: Any) -> Any:
-    """Fallback ``default`` for ``json.dumps`` of metric rows.
+    """``json.dumps`` metric 行时的兜底 ``default``。
 
-    NumPy scalars are coerced to plain Python numbers; anything else raises so
-    accidental non-JSON types surface loudly instead of silently mis-serializing.
+    NumPy 标量强制转为普通 Python 数字；其余类型抛错，使意外的非 JSON 类型显式暴露而非被静默误序列化。
     """
     import numpy as np
 
@@ -144,12 +132,9 @@ def _json_default(obj: Any) -> Any:
 
 
 def _flatten_row(row: dict[str, Any]) -> dict[str, Any]:
-    """Flatten a metrics row into CSV columns.
+    """把 metrics 行展平为 CSV 列。
 
-    Scalars pass through; nested mappings are expanded one level deep as
-    ``parent.child`` (so a per-channel summary dict becomes columns like
-    ``per_channel_relative_field_error.hx_real.median``); lists and deeper
-    structures are dropped from CSV (they remain in the JSONL row).
+    标量直通；嵌套映射展开一层为 ``parent.child``（如 per-channel 汇总 dict 变成 ``per_channel_relative_field_error.hx_real.median`` 等列）；list 与更深结构从 CSV 丢弃（仍保留在 JSONL 行中）。
     """
     flat: dict[str, Any] = {}
     for key, value in row.items():
@@ -168,7 +153,7 @@ def _flatten_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class TrainingRun:
-    """One unique Training run directory and its manifest/config snapshots."""
+    """一个唯一的 Training run 目录及其 manifest/config 快照。"""
 
     def __init__(
         self,
@@ -319,13 +304,12 @@ class TrainingRun:
     def _append_csv(self, flat_row: dict[str, Any]) -> None:
         path = self.metrics_csv_path
         existing_columns = self._csv_columns()
-        # Add any new columns discovered this row, preserving insertion order.
+        # 加入本行新发现的列，保持插入序。
         new_columns = [c for c in flat_row if c not in existing_columns]
         columns = existing_columns + new_columns
         if new_columns or not path.exists():
-            # (Re)write the header. On the very first row this also creates the
-            # file; on later rows with new columns we rewrite header + body so
-            # every prior row keeps the full column set.
+            # （重）写表头。首行时同时创建文件；后续行出现新列时重写表头 + 数据体，
+            # 使每个旧行保留完整列集。
             self._rewrite_csv_header(columns)
         with path.open("a", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
@@ -345,7 +329,7 @@ class TrainingRun:
                 writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
                 writer.writeheader()
             return
-        # Preserve existing data rows while extending the header to new columns.
+        # 在把表头扩展到新列的同时保留已有数据行。
         existing_lines = path.read_text(encoding="utf-8").splitlines()
         data_lines = existing_lines[1:] if existing_lines else []
         with path.open("w", encoding="utf-8", newline="") as handle:
@@ -356,8 +340,7 @@ class TrainingRun:
                 writer.writerow(row)
 
     def _write_config_snapshots(self) -> None:
-        # config_source.yaml: verbatim source config when available, else the
-        # resolved config so the file is always present.
+        # config_source.yaml：有原始配置时原样写入，否则写入 resolved 配置，保证文件总存在。
         source_text = self._source_yaml_text
         if source_text is None:
             source_text = yaml.safe_dump(
@@ -399,7 +382,7 @@ def _iso(moment: datetime) -> str:
 
 
 def _build_run_id(config: TrainConfig, start_time: datetime) -> str:
-    """Build the descriptive base name for a Training run directory."""
+    """构造 Training run 目录的描述性基础名。"""
     timestamp = start_time.strftime("%Y%m%d-%H%M%S")
     parts = [
         timestamp,
@@ -414,11 +397,9 @@ def _build_run_id(config: TrainConfig, start_time: datetime) -> str:
 
 
 def _unique_run_dir(run_root: Path, run_id: str) -> Path:
-    """Return a non-existing run directory, appending a counter on collisions.
+    """返回一个不存在的 run 目录，冲突时追加计数器。
 
-    Two invocations within the same wall-clock second would otherwise produce
-    the same name; the counter guarantees the second run never overwrites the
-    first.
+    否则同一墙钟秒内的两次调用会产生同名；计数器保证第二个 run 永不覆盖第一个。
     """
     candidate = run_root / run_id
     counter = 1

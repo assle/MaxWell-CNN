@@ -1,8 +1,6 @@
-"""Parameter-sweep batch configuration for first-version FDTD datasets.
+"""第一版 FDTD 数据集的参数扫描（parameter sweep）批配置。
 
-Loads a batch YAML that references a base single-case ``FDTDConfig`` and expands a
-controlled :term:`Parameter sweep` into validated ``Simulation case`` configs. The
-expanded cases form one FDTD dataset written to a single multi-case HDF5 file.
+加载一个引用基础单 case ``FDTDConfig`` 的 batch YAML，把受控的 :term:`Parameter sweep` 展开为已校验的 ``Simulation case`` 配置。展开后的 case 构成一份 FDTD dataset，写入单个多 case HDF5 文件。
 """
 from __future__ import annotations
 
@@ -40,7 +38,7 @@ class RangeSweep:
     step: float
 
     def values(self) -> list[float]:
-        # Range ``stop`` is inclusive.
+        # Range 的 ``stop`` 是包含的（闭区间）。
         n = int(round((self.stop - self.start) / self.step)) + 1
         return [self.start + i * self.step for i in range(n)]
 
@@ -86,8 +84,7 @@ def load_batch_config(path: str | Path) -> BatchConfig:
     )
 
 
-# Supported config field dot paths for the first version, in canonical
-# outer-to-inner expansion order.
+# 第一版支持的配置字段 dot path，按规范的外层到内层展开顺序。
 CANONICAL_SWEEP_ORDER = (
     "lens.aperture_um",
     "source.wavelength_um",
@@ -124,7 +121,7 @@ def expand_batch_cases(batch: BatchConfig) -> list[ExpandedCase]:
 
 
 def _cartesian_product(value_lists: list[list[float]]) -> list[tuple[float, ...]]:
-    # Preserve input order; outer loop is the first list.
+    # 保持输入顺序；外层循环是第一个 list。
     rows: list[tuple[float, ...]] = [()]
     for values in value_lists:
         rows = [row + (v,) for row in rows for v in values]

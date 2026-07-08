@@ -1,13 +1,8 @@
-"""Evaluation metrics for the surrogate workflow.
+"""替代模型流程的评估指标。
 
-Reports the supervised field error, the Maxwell curl residual, and the
-paper-facing relative field error so a supervised baseline
-(``lambda_physics = 0``) is still evaluated against the physics residual.
-Split-level summaries (mean, median, p90, max) are derived from per-case values
-in memory and never written per-case (ADR-0006). All metrics are computed on raw
-FDTD-scale fields; callers de-standardize predictions first.
+报告监督场误差、Maxwell curl residual 以及面向论文的 relative field error，使得监督基线（``lambda_physics = 0``）也能对照物理残差评估。split 级汇总（mean、median、p90、max）由内存中的 per-case 值派生，不写 per-case 文件（ADR-0006）。所有指标在 FDTD 原始尺度场上计算；调用方须先对预测去标准化。
 
-This module must not import the Meep backend (ADR-0005).
+本模块不得 import Meep 后端（ADR-0005）。
 """
 from __future__ import annotations
 
@@ -16,27 +11,17 @@ from typing import Any, Sequence
 import numpy as np
 import torch
 
+from maxwell_train.fields import FIELD_COMPONENT_ORDER, NUM_FIELD_CHANNELS
 from maxwell_train.physics import masked_maxwell_curl_residual, maxwell_curl_residual
 
-# Stable HDF5 field-channel contract (CONTEXT.md: Field channel order).
-FIELD_COMPONENT_ORDER: tuple[str, ...] = (
-    "hx_real",
-    "hx_imag",
-    "hy_real",
-    "hy_imag",
-    "ez_real",
-    "ez_imag",
-)
-
-# Numerical floor for the relative-error denominator to avoid 0/0 on zero targets.
+# 相对误差分母的数值下限，避免零目标时出现 0/0。
 _RELATIVE_ERROR_EPS = 1e-12
 
 
 def supervised_field_error(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    """Root-mean-squared error over the 6 field channels (raw scale).
+    """6 个场通道上的均方根误差（raw scale）。
 
-    Reported as an RMSE so it shares units with the field magnitudes and is easy
-    to compare against the physics residual.
+    以 RMSE 报告，使其与场量纲一致，便于与 physics residual 比较。
     """
     if prediction.shape != target.shape:
         raise ValueError(
@@ -52,16 +37,13 @@ def relative_field_error(
     *,
     eps: float = _RELATIVE_ERROR_EPS,
 ) -> float:
-    """Full-field L2 relative error over all six exported channels (raw scale).
+    """全部六个导出通道上的全场 L2 相对误差（raw scale）。
 
     ``relative_field_error = ||pred - target||_2 / (||target||_2 + eps)``
 
-    Operates over all six field channels and the full spatial field of a single
-    simulation case (``[6, Ny, Nx]``). A batched ``[N, 6, Ny, Nx]`` tensor is
-    treated as one case for a single global ratio; for per-case values use
-    :func:`relative_field_error_per_case`.
+    在单条 simulation case 的六个场通道及整个空间场上计算（``[6, Ny, Nx]``）。批量 ``[N, 6, Ny, Nx]`` 张量被视为一个 case 计算单一全局比值；需 per-case 值时用 :func:`relative_field_error_per_case`。
 
-    Returns a JSON-clean Python float.
+    返回 JSON 干净的 Python float。
     """
     prediction, target = _as_2d_case_tensors(prediction, target)
     diff_norm = torch.linalg.vector_norm((prediction - target).flatten()).detach()
@@ -75,11 +57,9 @@ def relative_field_error_per_case(
     *,
     eps: float = _RELATIVE_ERROR_EPS,
 ) -> np.ndarray:
-    """Per-case relative field error for a batched ``[N, 6, Ny, Nx]`` split.
+    """批量 ``[N, 6, Ny, Nx]`` split 的 per-case relative field error。
 
-    Returns an ``[N]`` NumPy array of JSON-clean Python floats, one relative
-    field error per simulation case. Per-case rows are kept in memory only long
-    enough to compute split summaries (ADR-0006); callers discard them afterward.
+    返回 ``[N]`` NumPy 数组，元素为 JSON 干净的 Python float，每条 simulation case 一个。per-case 行仅在内存中保留到算完 split 汇总为止（ADR-0006），随后丢弃。
     """
     predictions, targets = _as_batched_case_tensors(predictions, targets)
     n_cases = predictions.shape[0]
@@ -100,11 +80,9 @@ def per_channel_relative_field_error(
     eps: float = _RELATIVE_ERROR_EPS,
     channels: Sequence[str] = FIELD_COMPONENT_ORDER,
 ) -> dict[str, float]:
-    """Per-channel relative field error for a single case (``[6, Ny, Nx]``).
+    """单条 case（``[6, Ny, Nx]``）的 per-channel relative field error。
 
-    For each channel ``c``: ``||pred_c - target_c||_2 / (||target_c||_2 + eps)``
-    over the channel's full spatial field. Channel keys follow the stable HDF5
-    field channel order: ``hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag``.
+    对每个通道 ``c``：``||pred_c - target_c||_2 / (||target_c||_2 + eps)``，在该通道整个空间场上计算。通道键遵循稳定的 HDF5 场通道顺序：``hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag``。
     """
     prediction, target = _as_2d_case_tensors(prediction, target)
     if prediction.shape[0] != len(channels):
@@ -127,10 +105,9 @@ def per_channel_relative_field_error_per_case(
     eps: float = _RELATIVE_ERROR_EPS,
     channels: Sequence[str] = FIELD_COMPONENT_ORDER,
 ) -> np.ndarray:
-    """Per-case, per-channel relative field error for a batched split.
+    """批量 split 的 per-case、per-channel relative field error。
 
-    Returns an ``[N, C]`` NumPy array of JSON-clean floats where ``C`` is the
-    number of channels. Used to build per-channel split summaries.
+    返回 ``[N, C]`` NumPy 数组，元素为 JSON 干净 float，``C`` 为通道数。用于构造 per-channel split 汇总。
     """
     predictions, targets = _as_batched_case_tensors(predictions, targets)
     n_cases = predictions.shape[0]
@@ -149,12 +126,9 @@ def per_channel_relative_field_error_per_case(
 
 
 def split_summary(per_case_values: Sequence[float] | np.ndarray) -> dict[str, float]:
-    """Summarize per-case metric values: mean, median, p90, max.
+    """对 per-case 指标值做汇总：mean、median、p90、max。
 
-    Per-case rows are not persisted (ADR-0006); they live only long enough to
-    compute these split-level summaries. Returns JSON-safe floats. An empty input
-    yields a summary of all-``None`` values so callers never crash on an empty
-    split.
+    per-case 行不持久化（ADR-0006），仅存活到算完这些 split 级汇总为止。返回 JSON 安全 float。空输入返回全 ``None`` 汇总，使调用方在空 split 上不会崩溃。
     """
     arr = np.asarray(list(per_case_values), dtype=np.float64)
     if arr.size == 0:
@@ -172,10 +146,9 @@ def per_channel_split_summary(
     *,
     channels: Sequence[str] = FIELD_COMPONENT_ORDER,
 ) -> dict[str, dict[str, float | None]]:
-    """Per-channel split summaries from an ``[N, C]`` per-case array.
+    """由 ``[N, C]`` per-case 数组构造 per-channel split 汇总。
 
-    Returns ``{channel: split_summary(...)}`` with ``mean/median/p90/max`` per
-    channel. Empty splits yield per-channel ``None`` summaries.
+    返回 ``{channel: split_summary(...)}``，每通道含 ``mean/median/p90/max``。空 split 返回 per-channel ``None`` 汇总。
     """
     arr = np.asarray(per_case_per_channel, dtype=np.float64)
     if arr.ndim != 2:
@@ -198,9 +171,9 @@ def mean_physics_residual(
     wavelength_um: float,
     resolution: int,
 ) -> float:
-    """Mean Maxwell curl residual magnitude over a batch of raw-scale predictions.
+    """一批 raw-scale 预测上的 Maxwell curl residual 幅度均值。
 
-    Always computable, even when ``lambda_physics = 0`` during training.
+    即便训练时 ``lambda_physics = 0`` 也可计算。
     """
     residual = maxwell_curl_residual(
         prediction,
@@ -220,13 +193,9 @@ def evaluate_split(
     resolution: int,
     clean_interior_mask: torch.Tensor | None = None,
 ) -> dict[str, Any]:
-    """Compute split-level metrics for one split.
+    """为一个 split 计算 split 级指标。
 
-    Returns the existing ``supervised_field_error`` and ``physics_residual``
-    plus the paper-facing ``relative_field_error`` summary
-    (``{mean, median, p90, max}``) and a per-channel relative field error
-    summary. Relative error is computed per case in memory, summarized, and the
-    per-case rows are discarded (ADR-0006).
+    返回既有的 ``supervised_field_error`` 与 ``physics_residual``，加上面向论文的 ``relative_field_error`` 汇总（``{mean, median, p90, max}``）以及 per-channel relative field error 汇总。相对误差按 case 在内存中计算、汇总后丢弃 per-case 行（ADR-0006）。
     """
     full_domain_residual = mean_physics_residual(
         predictions,
@@ -277,7 +246,7 @@ def mean_masked_physics_residual(
     resolution: int,
     mask: torch.Tensor,
 ) -> float:
-    """Mean clean-interior Maxwell curl residual over a batch of raw fields."""
+    """一批 raw-scale 场上的 clean-interior Maxwell curl residual 均值。"""
     residual = masked_maxwell_curl_residual(
         fields,
         epsilon=epsilon,
@@ -286,39 +255,6 @@ def mean_masked_physics_residual(
         mask=mask,
     )
     return float(residual.detach().mean())
-
-
-def summarize_metrics(
-    split_metrics: dict[str, dict[str, float]],
-    *,
-    lambda_data: float,
-    lambda_physics: float,
-) -> dict[str, Any]:
-    """Build the top-level metrics dict written to ``metrics_path``.
-
-    Top-level keys mirror the test/eval contract: ``supervised_field_error`` and
-    ``physics_residual`` report the test split, while per-split breakdowns live
-    under their split names. Loss weights are recorded for reproducibility.
-    """
-    summary: dict[str, Any] = {
-        "lambda_data": float(lambda_data),
-        "lambda_physics": float(lambda_physics),
-    }
-    for split_name, metrics in split_metrics.items():
-        summary[split_name] = metrics
-
-    # Convenience top-level keys pointing at the test split (the held-out
-    # evaluation the plan's checklist keys on).
-    if "test" in split_metrics:
-        summary["supervised_field_error"] = split_metrics["test"]["supervised_field_error"]
-        summary["physics_residual"] = split_metrics["test"]["physics_residual"]
-    elif split_metrics:
-        first = next(iter(split_metrics.values()))
-        summary["supervised_field_error"] = first["supervised_field_error"]
-        summary["physics_residual"] = first["physics_residual"]
-
-    # JSON-fy any numpy scalars that may have slipped in.
-    return _json_clean(summary)
 
 
 def _json_clean(obj: Any) -> Any:
@@ -340,13 +276,13 @@ def _json_clean(obj: Any) -> Any:
 def _as_2d_case_tensors(
     prediction: torch.Tensor, target: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Coerce a single-case field tensor to ``[6, Ny, Nx]`` with shape validation."""
+    """把单 case 场张量归一为 ``[6, Ny, Nx]`` 并做形状校验。"""
     if prediction.shape != target.shape:
         raise ValueError(
             f"prediction {prediction.shape} and target {target.shape} must match"
         )
     if prediction.dim() == 4:
-        # A single-case [1, 6, Ny, Nx] squeezed to [6, Ny, Nx].
+        # 单 case [1, 6, Ny, Nx] 压缩为 [6, Ny, Nx]。
         if prediction.shape[0] != 1:
             raise ValueError(
                 "relative_field_error expects a single case; got batch size "
@@ -358,9 +294,9 @@ def _as_2d_case_tensors(
         raise ValueError(
             f"relative_field_error expects [6, Ny, Nx]; got {prediction.shape}"
         )
-    if prediction.shape[0] != 6:
+    if prediction.shape[0] != NUM_FIELD_CHANNELS:
         raise ValueError(
-            f"relative_field_error expects 6 field channels; got {prediction.shape[0]}"
+            f"relative_field_error expects {NUM_FIELD_CHANNELS} field channels; got {prediction.shape[0]}"
         )
     return prediction.detach(), target.detach()
 
@@ -368,7 +304,7 @@ def _as_2d_case_tensors(
 def _as_batched_case_tensors(
     predictions: torch.Tensor, targets: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Coerce field tensors to ``[N, 6, Ny, Nx]`` with shape validation."""
+    """把场张量归一为 ``[N, 6, Ny, Nx]`` 并做形状校验。"""
     if predictions.shape != targets.shape:
         raise ValueError(
             f"predictions {predictions.shape} and targets {targets.shape} must match"
@@ -380,8 +316,8 @@ def _as_batched_case_tensors(
         raise ValueError(
             f"relative field error expects [N, 6, Ny, Nx]; got {predictions.shape}"
         )
-    if predictions.shape[1] != 6:
+    if predictions.shape[1] != NUM_FIELD_CHANNELS:
         raise ValueError(
-            f"relative field error expects 6 field channels; got {predictions.shape[1]}"
+            f"relative field error expects {NUM_FIELD_CHANNELS} field channels; got {predictions.shape[1]}"
         )
     return predictions.detach(), targets.detach()

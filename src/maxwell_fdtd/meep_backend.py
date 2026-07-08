@@ -1,9 +1,6 @@
-"""Meep FDTD backend for the 2D biconvex lens.
+"""2D 双凸透镜的 Meep FDTD 后端。
 
-All ``import meep`` calls are deferred into the function bodies so this module
-imports cleanly on machines without PyMeep (e.g. the dev environment). The
-actual Meep run is exercised only where PyMeep is installed (Step 5, the
-``maxwell-fdtd`` conda env); locally the Meep-backed test is skipped.
+所有 ``import meep`` 都延迟到函数体内，使本模块在无 PyMeep 的机器（如开发环境）上也能干净 import。真正的 Meep 运行仅在装了 PyMeep 的环境（Step 5，``maxwell-fdtd`` conda env）执行；本地时 Meep 相关 test 被跳过。
 """
 from __future__ import annotations
 
@@ -21,16 +18,15 @@ def build_simulation(config: FDTDConfig):
     lens = config.lens
     monitor_box = resolve_monitor_region(config.monitor, sim_cfg, lens)
 
-    # --- EXACT biconvex lens via a Python-side epsilon function. ---
-    # Meep 1.33 does not accept an ``mp.material_function`` instance as a Block
-    # material (structure init raises "Expected a Medium, a Material Grid, a
-    # function, or a filename"). The version-tolerant, runnable construction is a
-    # plain ``epsilon_func`` sampled at every grid point: epsilon_lens inside the
-    # committed biconvex_mask, epsilon_air outside. ``default_material`` stays a
-    # plain air Medium as the fallback. This is the trusted single-case
-    # construction semantics that batch generation reuses unchanged (ADR-0004).
+    # --- 通过 Python 侧 epsilon 函数构造精确双凸透镜。 ---
+    # Meep 1.33 不接受 ``mp.material_function`` 实例作为 Block 材质
+    # （structure 初始化会抛 "Expected a Medium, a Material Grid, a
+    # function, or a filename"）。版本兼容且可运行的构造方式是普通的
+    # ``epsilon_func``，在每个格点采样：committed biconvex_mask 内为 epsilon_lens，
+    # 外为 epsilon_air。``default_material`` 保持为普通空气 Medium 作为兜底。
+    # 这是 batch 生成原样复用的可信单 case 构造语义（ADR-0004）。
     def epsilon_func(r) -> float:
-        # biconvex_mask operates on arrays; wrap the scalar point into (1, 1).
+        # biconvex_mask 按数组操作；把标量点包成 (1, 1)。
         x = np.asarray([[r.x]], dtype=np.float32)
         y = np.asarray([[r.y]], dtype=np.float32)
         inside = bool(biconvex_mask(x, y, lens)[0, 0])

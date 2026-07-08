@@ -1,0 +1,245 @@
+"""Evaluator 的直接单测：物理上下文收敛、去标准化、损失、掩膜、评估行（架构 #1，Shape A）。
+
+不经 HDF5 / CLI，直接构造 config + standardizer + 张量，验证 Evaluator 把
+wavelength / resolution / lambda / physics_loss 等上下文收敛到一处后，各评估
+入口的形状、键、可微性与掩膜行为。
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")  # 无 PyTorch 时跳过本文件
+from torch.utils.data import DataLoader, TensorDataset  # noqa: E402
+
+from maxwell_train.checkpoint import save_checkpoint  # noqa: E402
+from maxwell_train.config import (  # noqa: E402
+    DatasetConfig,
+    InputsConfig,
+    LossConfig,
+    MaskedPhysicsResidualConfig,
+    MaskedPhysicsResidualMetricsConfig,
+    MetricsConfig,
+    ModelConfig,
+    OutputsConfig,
+    SplitConfig,
+    TrainConfig,
+    TrainingConfig,
+)
+from maxwell_train.evaluation import Evaluator  # noqa: E402
+from maxwell_train.models.unet import UNet  # noqa: E402
+from maxwell_train.standardization import FieldChannelStandardizer  # noqa: E402
+
+NY, NX = 12, 16  # 需被 2^depth=4 整除，U-Net 才能下采样
+
+
+def _tiny_config(
+    tmp_path,
+    *,
+    lambda_physics: float = 0.0,
+    physics_loss: str = "none",
+    masked_metrics_enabled: bool = False,
+) -> TrainConfig:
+    return TrainConfig(
+        dataset=DatasetConfig(path=str(tmp_path / "data.h5")),
+        split=SplitConfig(
+            strategy="parameter_held_out",
+            test_incident_angle_min_deg=60.0,
+            validation_fraction=0.25,
+            seed=42,
+        ),
+        inputs=InputsConfig(channels=("epsilon",)),
+        model=ModelConfig(name="unet", in_channels=1, out_channels=6, base_channels=4, depth=2),
+        training=TrainingConfig(batch_size=2, learning_rate=0.001, epochs=1, seed=42),
+        loss=LossConfig(
+            lambda_data=1.0,
+            lambda_physics=lambda_physics,
+            physics_loss=physics_loss,
+            masked_physics_residual=MaskedPhysicsResidualConfig(
+                edge_exclusion_um=0.0, source_exclusion_um=0.0, interface_exclusion_um=0.0
+            ),
+        ),
+        metrics=MetricsConfig(
+            masked_physics_residual=MaskedPhysicsResidualMetricsConfig(
+                enabled=masked_metrics_enabled,
+                edge_exclusion_um=0.0,
+                source_exclusion_um=0.0,
+                interface_exclusion_um=0.0,
+            )
+        ),
+        outputs=OutputsConfig(
+            run_root=str(tmp_path / "runs"), run_label="test", plot=False, dataset_hash=False
+        ),
+    )
+
+
+def _standardizer() -> FieldChannelStandardizer:
+    rng = np.random.default_rng(0)
+    return FieldChannelStandardizer.fit(rng.standard_normal((4, 6, NY, NX)).astype(np.float32))
+
+
+def _make_evaluator(tmp_path, **kwargs):
+    config = _tiny_config(tmp_path, **kwargs)
+    standardizer = _standardizer()
+    evaluator = Evaluator(
+        config=config,
+        standardizer=standardizer,
+        device=torch.device("cpu"),
+        wavelength_um=1.0,
+        resolution=20,
+    )
+    return evaluator, config, standardizer
+
+
+def test_destandardize_roundtrips_transform_and_is_differentiable(tmp_path):
+    evaluator, _, standardizer = _make_evaluator(tmp_path)
+    rng = np.random.default_rng(1)
+    raw = rng.standard_normal((2, 6, NY, NX)).astype(np.float32)
+    std = torch.from_numpy(standardizer.transform(raw)).requires_grad_(True)
+
+    raw_back = evaluator.destandardize(std)
+    # 逆变换还原回 FDTD 原始尺度（与 standardizer 用同一 std 下限）。
+    np.testing.assert_allclose(raw_back.detach().numpy(), raw, atol=1e-5)
+    # 可微：autograd 图保留，梯度能回传。
+    raw_back.sum().backward()
+    assert std.grad is not None
+    assert torch.isfinite(std.grad).all()
+
+
+def test_physics_enabled_reflects_loss_config(tmp_path):
+    assert _make_evaluator(tmp_path)[0].physics_enabled is False  # lambda=0
+    on = _make_evaluator(tmp_path, lambda_physics=0.1, physics_loss="full_domain_curl")[0]
+    assert on.physics_enabled is True
+    # lambda 为 0 时即便 physics_loss 非 none 也不启用。
+    zero = _make_evaluator(tmp_path, lambda_physics=0.0, physics_loss="full_domain_curl")[0]
+    assert zero.physics_enabled is False
+
+
+def test_compute_loss_supervised_has_zero_physics_and_flows_gradient(tmp_path):
+    evaluator, _, _ = _make_evaluator(tmp_path)  # lambda_physics=0
+    pred = torch.randn(2, 6, NY, NX, requires_grad=True)
+    target = torch.randn(2, 6, NY, NX)
+    epsilon = torch.ones(2, NY, NX)
+
+    total, data, physics = evaluator.compute_loss(pred, target, epsilon=epsilon)
+    assert total.requires_grad
+    assert float(physics) == 0.0  # lambda_physics=0 -> 物理项整体跳过为 0
+    assert float(data) >= 0.0
+    total.backward()
+    assert pred.grad is not None
+
+
+def test_compute_loss_full_domain_curl_is_finite(tmp_path):
+    evaluator, _, _ = _make_evaluator(
+        tmp_path, lambda_physics=0.1, physics_loss="full_domain_curl"
+    )
+    pred = torch.randn(2, 6, NY, NX)
+    target = torch.randn(2, 6, NY, NX)
+    epsilon = torch.full((2, NY, NX), 2.25)
+
+    total, data, physics = evaluator.compute_loss(
+        pred, target, epsilon=epsilon, physics_prediction=pred
+    )
+    assert torch.isfinite(total)
+    assert float(physics) >= 0.0
+
+
+def test_build_mask_returns_none_when_disabled(tmp_path):
+    evaluator, _, _ = _make_evaluator(tmp_path)
+    epsilon = torch.ones(2, 1, NY, NX)
+    src = torch.full((2,), -4.5)
+    assert evaluator.build_mask(epsilon, src) is None
+    # 未启用时不进入掩膜分支，缺 source_x 也不报错。
+    assert evaluator.build_mask(epsilon, None) is None
+
+
+def test_build_mask_returns_bool_tensor_when_metrics_enabled(tmp_path):
+    evaluator, _, _ = _make_evaluator(tmp_path, masked_metrics_enabled=True)
+    epsilon = torch.ones(2, 1, NY, NX)
+    src = torch.full((2,), -4.5)
+    mask = evaluator.build_mask(epsilon, src)
+    assert mask is not None
+    assert mask.dtype == torch.bool
+    assert mask.shape == (2, NY, NX)
+
+
+def test_build_mask_raises_when_source_missing_but_enabled(tmp_path):
+    evaluator, _, _ = _make_evaluator(tmp_path, masked_metrics_enabled=True)
+    epsilon = torch.ones(2, 1, NY, NX)
+    with pytest.raises(ValueError, match="source_position_x_um"):
+        evaluator.build_mask(epsilon, None)
+
+
+def _tiny_loader(standardizer, n=3):
+    rng = np.random.default_rng(n)
+    inputs = torch.randn(n, 1, NY, NX)
+    fields_std = torch.from_numpy(
+        standardizer.transform(rng.standard_normal((n, 6, NY, NX)).astype(np.float32))
+    )
+    epsilon = torch.ones(n, 1, NY, NX)
+    return DataLoader(TensorDataset(inputs, fields_std, epsilon), batch_size=2)
+
+
+def test_collect_predictions_shapes_and_loss_metrics(tmp_path):
+    evaluator, _, standardizer = _make_evaluator(tmp_path)
+    model = UNet(in_channels=1, out_channels=6, base_channels=4, depth=2)
+    loader = _tiny_loader(standardizer, n=3)
+
+    preds, targets, eps, mask, loss_metrics = evaluator.collect_predictions(model, loader)
+    assert preds.shape == (3, 6, NY, NX)
+    assert targets.shape == (3, 6, NY, NX)
+    assert eps.shape == (3, NY, NX)
+    assert mask is None  # loader 无掩膜列
+    assert set(loss_metrics) == {"total_loss", "data_loss", "physics_loss"}
+    assert all(np.isfinite(v) for v in loss_metrics.values())
+
+    # compute_loss=False -> 空 loss dict。
+    *_, no_loss = evaluator.collect_predictions(model, loader, compute_loss=False)
+    assert no_loss == {}
+
+
+def test_split_row_carries_epoch_split_and_metrics(tmp_path):
+    evaluator, _, standardizer = _make_evaluator(tmp_path)
+    model = UNet(in_channels=1, out_channels=6, base_channels=4, depth=2)
+    loader = _tiny_loader(standardizer, n=2)
+
+    row = evaluator.split_row(model, loader, epoch=7, split="validation")
+    assert row["epoch"] == 7
+    assert row["split"] == "validation"
+    for key in (
+        "total_loss",
+        "data_loss",
+        "physics_loss",
+        "supervised_field_error",
+        "physics_residual",
+        "relative_field_error",
+        "relative_field_error_median",
+    ):
+        assert key in row
+
+
+def test_test_checkpoint_returns_none_without_loader(tmp_path):
+    evaluator, _, _ = _make_evaluator(tmp_path)
+    assert evaluator.test_checkpoint(tmp_path / "absent.pt", None) is None
+
+
+def test_test_checkpoint_evaluates_saved_model(tmp_path):
+    evaluator, config, standardizer = _make_evaluator(tmp_path)
+    model = UNet(in_channels=1, out_channels=6, base_channels=4, depth=2)
+    path = tmp_path / "m.pt"
+    save_checkpoint(
+        path,
+        model=model,
+        config=config,
+        standardizer=standardizer,
+        device=torch.device("cpu"),
+        epoch=1,
+        selection_metric=None,
+    )
+    loader = _tiny_loader(standardizer, n=2)
+
+    metrics = evaluator.test_checkpoint(path, loader)
+    assert metrics is not None
+    for key in ("total_loss", "data_loss", "physics_loss", "relative_field_error_median"):
+        assert key in metrics
+    assert all(np.isfinite(metrics[k]) for k in ("total_loss", "data_loss", "physics_loss"))

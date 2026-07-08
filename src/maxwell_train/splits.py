@@ -1,13 +1,11 @@
-"""Parameter-held-out train/validation/test split generation.
+"""参数留出（parameter-held-out）的 train/validation/test 切分生成。
 
-The first supported strategy is ``parameter_held_out``: cases whose
-``incident_angle_deg >= test_incident_angle_min_deg`` are held out for test
-(CONTEXT.md: Parameter-held-out split), and a deterministic fraction of the
-remaining train-eligible rows is sampled for validation. Train/validation/test
-are disjoint and together cover every input case id.
+第一个支持的策略是 ``parameter_held_out``：``incident_angle_deg >=
+test_incident_angle_min_deg`` 的样本留作 test（CONTEXT.md: Parameter-held-out
+split），其余可训练样本中按确定比例采样出 validation。train/validation/test
+互不相交，合并后覆盖全部输入 case id。
 
-Split generation is deterministic for a fixed seed. This module must not import
-the Meep backend (ADR-0005).
+固定 seed 下切分结果确定。本模块不得 import Meep 后端（ADR-0005）。
 """
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ from maxwell_train.config import SplitConfig
 
 @dataclass(frozen=True)
 class DatasetSplit:
-    """Case-id lists for the train, validation, and test subsets."""
+    """train/validation/test 三个子集的 case id 列表。"""
 
     train: np.ndarray  # [int]
     validation: np.ndarray  # [int]
@@ -35,13 +33,12 @@ def build_parameter_held_out_split(
     validation_fraction: float,
     seed: int,
 ) -> DatasetSplit:
-    """Build a parameter-held-out split.
+    """构造参数留出切分。
 
-    Cases with ``incident_angle_deg >= test_incident_angle_min_deg`` go to test.
-    A fraction ``validation_fraction`` of the remaining (train-eligible) cases is
-    sampled for validation using a seeded permutation; the rest form the train
-    set. Returns the input ``case_ids`` (not positional indices) partitioned into
-    the three disjoint subsets.
+    ``incident_angle_deg >= test_incident_angle_min_deg`` 的样本进入 test；
+    其余可训练样本按 ``validation_fraction`` 比例用带 seed 的置换采样出
+    validation，剩下的构成 train。返回的是输入的 ``case_ids``（不是位置索引），
+    划分为三个不相交子集。
     """
     case_ids = np.asarray(case_ids)
     incident_angle_deg = np.asarray(incident_angle_deg, dtype=np.float64)
@@ -76,8 +73,8 @@ def build_parameter_held_out_split(
         train_ids = eligible_ids
         validation_ids = np.array([], dtype=case_ids.dtype)
     else:
-        # Deterministic shuffle of the eligible case ids, then take the first
-        # n_val for validation. Sort each subset for stable, comparable output.
+        # 对可训练 case id 做确定性洗牌，前 n_val 个作为 validation；
+        # 各子集排序以保证输出稳定、可比较。
         rng = np.random.default_rng(seed)
         perm = rng.permutation(len(eligible_ids))
         val_idx = perm[:n_val]
@@ -98,7 +95,7 @@ def build_split(
     incident_angle_deg: np.ndarray,
     split: SplitConfig,
 ) -> DatasetSplit:
-    """Dispatch on ``split.strategy`` to the concrete split builder."""
+    """按 ``split.strategy`` 分派到具体的切分构造器。"""
     if split.strategy != "parameter_held_out":
         raise ValueError(
             f"unsupported split strategy {split.strategy!r}; "

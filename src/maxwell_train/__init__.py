@@ -1,5 +1,5 @@
-"""Training-side surrogate-model package.
+"""训练侧替代模型包。
 
-Kept separate from the FDTD generation code (ADR-0005): this package must not
-import the Meep backend. Shared contracts flow through the HDF5 schema.
+与 FDTD 数据生成代码分离（ADR-0005）：本包不得 import Meep 后端；
+两侧共享契约通过 HDF5 schema 传递。
 """

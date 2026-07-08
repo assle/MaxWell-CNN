@@ -1,18 +1,15 @@
-"""Training-side channel standardization for exported field channels.
+"""导出场通道的训练侧标准化。
 
-Standardization is a reversible, training-only scaling of each exported field
-channel using dataset-level statistics. It does **not** rewrite the HDF5 field
-values: raw fields stay in their original FDTD scale (CONTEXT.md: Training-side
-channel standardization). The standardizer only owns in-memory mean/std arrays
-and the forward/inverse transforms.
+标准化是对每个导出场通道用数据集级统计量做的可逆、仅用于训练的缩放。
+它 **不** 改写 HDF5 场值：原始场保持 FDTD 原始尺度（CONTEXT.md: Training-side
+channel standardization）。standardizer 只持有内存中的 mean/std 数组以及
+正向 / 逆向变换。
 
-Statistics are dataset-level and per channel (not per sample): each of the six
-field channels gets its own mean and standard deviation computed over every
-sample and grid point in the dataset. A later physics-residual module can call
-``inverse_transform`` to map a model's standardized prediction back to raw FDTD
-scale before substituting it into the Maxwell equations.
+统计量是数据集级、按通道（非按样本）的：六个场通道各有自己的 mean 与 std，
+在数据集全部样本和网格点上计算。物理残差模块可调用 ``inverse_transform``
+把模型标准化后的预测还原到 FDTD 原始尺度，再代入 Maxwell 方程。
 
-This module must not import the Meep backend (ADR-0005).
+本模块不得 import Meep 后端（ADR-0005）。
 """
 from __future__ import annotations
 
@@ -21,29 +18,19 @@ from typing import Any
 
 import numpy as np
 
-# The stable HDF5 field-channel contract (CONTEXT.md: Field channel order).
-FIELD_CHANNEL_ORDER = (
-    "hx_real",
-    "hx_imag",
-    "hy_real",
-    "hy_imag",
-    "ez_real",
-    "ez_imag",
-)
-_NUM_CHANNELS = len(FIELD_CHANNEL_ORDER)
+from maxwell_train.fields import FIELD_COMPONENT_ORDER, NUM_FIELD_CHANNELS
 
-# Floor added to std before division so a constant (zero-variance) channel
-# standardizes to zero instead of producing NaN/Inf. Kept tiny relative to real
-# field scales; reversibility is exact because inverse_transform multiplies back.
+# 除以 std 前加一个下限，使零方差（常数）通道标准化为 0 而非 NaN/Inf；
+# 相对真实场尺度取得很小；因 inverse_transform 会乘回，可逆性精确成立。
 _STD_FLOOR = 1e-12
 
 
 def _as_fields_array(source: Any) -> np.ndarray:
-    """Coerce a fields array or a dataset-like source into a [N, 6, Ny, Nx] array."""
+    """把场数组或类 dataset 对象归一成 [N, 6, Ny, Nx] 数组。"""
     if isinstance(source, np.ndarray):
         return source
 
-    # Dataset-like: supports __len__ and __getitem__ returning an object with .fields.
+    # 类 dataset：支持 __len__ 与 __getitem__，返回带 .fields 属性的对象。
     try:
         n = len(source)  # type: ignore[arg-type]
     except TypeError as exc:
@@ -60,7 +47,7 @@ def _as_fields_array(source: Any) -> np.ndarray:
 
 @dataclass(frozen=True)
 class FieldChannelStandardizer:
-    """Reversible per-channel standardizer for the 6 exported field channels."""
+    """6 个导出场通道的可逆、按通道 standardizer。"""
 
     mean: np.ndarray  # [6]
     std: np.ndarray  # [6]
@@ -69,13 +56,13 @@ class FieldChannelStandardizer:
     def __post_init__(self) -> None:
         mean = np.asarray(self.mean, dtype=np.float32)
         std = np.asarray(self.std, dtype=np.float32)
-        if mean.shape != (_NUM_CHANNELS,):
+        if mean.shape != (NUM_FIELD_CHANNELS,):
             raise ValueError(
-                f"mean must have shape ({_NUM_CHANNELS},); got {mean.shape}"
+                f"mean must have shape ({NUM_FIELD_CHANNELS},); got {mean.shape}"
             )
-        if std.shape != (_NUM_CHANNELS,):
+        if std.shape != (NUM_FIELD_CHANNELS,):
             raise ValueError(
-                f"std must have shape ({_NUM_CHANNELS},); got {std.shape}"
+                f"std must have shape ({NUM_FIELD_CHANNELS},); got {std.shape}"
             )
         order = self.field_component_order if self.field_component_order is not None else FIELD_COMPONENT_ORDER
         object.__setattr__(self, "mean", mean)
@@ -84,56 +71,54 @@ class FieldChannelStandardizer:
 
     @classmethod
     def fit(cls, source: Any) -> "FieldChannelStandardizer":
-        """Fit dataset-level per-channel mean/std from fields [N, 6, Ny, Nx].
+        """从 fields [N, 6, Ny, Nx] 拟合数据集级、按通道的 mean/std。
 
-        ``source`` may be a NumPy array or a dataset-like object exposing
-        ``__len__``/``__getitem__`` where each item has a ``.fields`` attribute
-        (e.g. an :class:`~maxwell_train.dataset.HDF5FieldDataset`).
+        ``source`` 可以是 NumPy 数组，或支持 ``__len__``/``__getitem__`` 且每个
+        元素有 ``.fields`` 属性的类 dataset 对象（如
+        :class:`~maxwell_train.dataset.HDF5FieldDataset`）。
         """
         fields = _as_fields_array(source)
-        if fields.ndim != 4 or fields.shape[1] != _NUM_CHANNELS:
+        if fields.ndim != 4 or fields.shape[1] != NUM_FIELD_CHANNELS:
             raise ValueError(
-                f"fields must have shape [N, {_NUM_CHANNELS}, Ny, Nx]; got {fields.shape}"
+                f"fields must have shape [N, {NUM_FIELD_CHANNELS}, Ny, Nx]; got {fields.shape}"
             )
 
-        # Per-channel statistics over every sample and grid point: flatten the
-        # spatial and case axes, leaving the 6 channel axis.
-        per_channel = fields.reshape(fields.shape[0], _NUM_CHANNELS, -1)
+        # 按通道在全部样本和网格点上统计：展开空间轴与 case 轴，保留 6 通道轴。
+        per_channel = fields.reshape(fields.shape[0], NUM_FIELD_CHANNELS, -1)
         mean = per_channel.mean(axis=(0, 2))
         std = per_channel.std(axis=(0, 2))
-        return cls(mean=mean, std=std, field_component_order=FIELD_CHANNEL_ORDER)
+        return cls(mean=mean, std=std, field_component_order=FIELD_COMPONENT_ORDER)
 
     def transform(self, fields: np.ndarray) -> np.ndarray:
-        """Standardize fields in place-safe fashion: returns a new array.
+        """对场做标准化（不修改原数组，返回新数组）。
 
-        Accepts any leading batch shape, e.g. ``[N, 6, Ny, Nx]`` or ``[6, Ny, Nx]``.
+        接受任意前导 batch 形状，如 ``[N, 6, Ny, Nx]`` 或 ``[6, Ny, Nx]``。
         """
         fields = np.asarray(fields, dtype=np.float32)
-        if fields.shape[-3] != _NUM_CHANNELS:
+        if fields.shape[-3] != NUM_FIELD_CHANNELS:
             raise ValueError(
-                f"fields channel axis must be {_NUM_CHANNELS}; got {fields.shape}"
+                f"fields channel axis must be {NUM_FIELD_CHANNELS}; got {fields.shape}"
             )
-        mean = self.mean.reshape(*([1] * (fields.ndim - 3)), _NUM_CHANNELS, 1, 1)
-        std = self.std.reshape(*([1] * (fields.ndim - 3)), _NUM_CHANNELS, 1, 1)
+        mean = self.mean.reshape(*([1] * (fields.ndim - 3)), NUM_FIELD_CHANNELS, 1, 1)
+        std = self.std.reshape(*([1] * (fields.ndim - 3)), NUM_FIELD_CHANNELS, 1, 1)
         return (fields - mean) / (std + _STD_FLOOR)
 
     def inverse_transform(self, fields: np.ndarray) -> np.ndarray:
-        """Map standardized fields back to raw FDTD scale.
+        """把标准化后的场还原回 FDTD 原始尺度。
 
-        Physics-residual code uses this to de-standardize a model's prediction
-        before substituting it into the Maxwell equations.
+        物理残差代码用此方法把模型预测去标准化，再代入 Maxwell 方程。
         """
         fields = np.asarray(fields, dtype=np.float32)
-        if fields.shape[-3] != _NUM_CHANNELS:
+        if fields.shape[-3] != NUM_FIELD_CHANNELS:
             raise ValueError(
-                f"fields channel axis must be {_NUM_CHANNELS}; got {fields.shape}"
+                f"fields channel axis must be {NUM_FIELD_CHANNELS}; got {fields.shape}"
             )
-        mean = self.mean.reshape(*([1] * (fields.ndim - 3)), _NUM_CHANNELS, 1, 1)
-        std = self.std.reshape(*([1] * (fields.ndim - 3)), _NUM_CHANNELS, 1, 1)
+        mean = self.mean.reshape(*([1] * (fields.ndim - 3)), NUM_FIELD_CHANNELS, 1, 1)
+        std = self.std.reshape(*([1] * (fields.ndim - 3)), NUM_FIELD_CHANNELS, 1, 1)
         return fields * (std + _STD_FLOOR) + mean
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a JSON-compatible dict for checkpoint/metrics artifacts."""
+        """序列化为 JSON 兼容的 dict，用于 checkpoint/metrics 产物。"""
         return {
             "mean": self.mean.astype(float).tolist(),
             "std": self.std.astype(float).tolist(),
@@ -142,11 +127,11 @@ class FieldChannelStandardizer:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FieldChannelStandardizer":
-        order = tuple(data.get("field_component_order", FIELD_CHANNEL_ORDER))
+        order = tuple(data.get("field_component_order", FIELD_COMPONENT_ORDER))
         mean = np.asarray(data["mean"], dtype=np.float32)
         std = np.asarray(data["std"], dtype=np.float32)
-        if mean.shape != (_NUM_CHANNELS,) or std.shape != (_NUM_CHANNELS,):
+        if mean.shape != (NUM_FIELD_CHANNELS,) or std.shape != (NUM_FIELD_CHANNELS,):
             raise ValueError(
-                f"mean/std must each have length {_NUM_CHANNELS}"
+                f"mean/std must each have length {NUM_FIELD_CHANNELS}"
             )
         return cls(mean=mean, std=std, field_component_order=order)

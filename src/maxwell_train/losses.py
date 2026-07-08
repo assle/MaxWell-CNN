@@ -1,34 +1,30 @@
-"""Supervised and physics-informed losses for the surrogate workflow.
+"""替代模型流程的监督损失与物理信息损失。
 
-First-version combined loss (plan Task 7):
+第一版组合损失（计划 Task 7）：
 
     L = lambda_data * L_data + lambda_physics * L_maxwell_curl
 
-``L_data`` is a mean-squared error over the 6 exported field channels.
-``L_maxwell_curl`` is selected from the configured physics-loss family:
-full-domain curl or clean-interior masked curl. When ``lambda_physics == 0`` or
-``physics_loss == "none"`` the physics term is skipped entirely (no Meep, no
-expensive residual) and the loss reduces to pure supervised MSE.
+``L_data`` 是 6 个导出场通道上的均方误差。``L_maxwell_curl`` 从配置的物理损失
+族中选取：full-domain curl 或 clean-interior masked curl。当
+``lambda_physics == 0`` 或 ``physics_loss == "none"`` 时，物理项整体跳过（不调用
+Meep、不计算昂贵的残差），损失退化为纯监督 MSE。
 
-Predictions are expected in **raw FDTD scale**: if the model outputs standardized
-fields, the caller must ``inverse_transform`` them before computing the physics
-term (the supervised term can operate in either space as long as predictions and
-targets match). This module must not import the Meep backend (ADR-0005).
+预测应为 **FDTD 原始尺度**：若模型输出标准化场，调用方须先
+``inverse_transform`` 再计算物理项（监督项在任一空间均可，只要预测与目标一致）。
+本模块不得 import Meep 后端（ADR-0005）。
 """
 from __future__ import annotations
 
 import torch
 
+from maxwell_train.config import SUPPORTED_PHYSICS_LOSSES
 from maxwell_train.physics import masked_maxwell_curl_residual, maxwell_curl_residual
 
 
-SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
-
-
 def supervised_field_loss(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Mean-squared error over the 6 field channels.
+    """6 个场通道上的均方误差。
 
-    Both tensors have shape ``[B, 6, Ny, Nx]``. Returns a scalar.
+    两个张量形状均为 ``[B, 6, Ny, Nx]``。返回标量。
     """
     if prediction.shape != target.shape:
         raise ValueError(
@@ -50,19 +46,16 @@ def combined_loss(
     clean_interior_mask: torch.Tensor | None = None,
     physics_prediction: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """``lambda_data * L_data + lambda_physics * L_physics``.
+    """``lambda_data * L_data + lambda_physics * L_physics``。
 
-    When ``lambda_physics == 0`` the curl residual is **not** computed, so the
-    loss is exactly the supervised MSE scaled by ``lambda_data`` with no physics
-    overhead. ``physics_loss`` selects ``none``, ``full_domain_curl``, or
-    ``masked_curl``. ``epsilon``, ``wavelength_um`` and ``resolution`` are
-    required only by the physics term but are part of the signature so callers
-    always pass the full context.
+    当 ``lambda_physics == 0`` 时不计算 curl residual，损失恰好是乘以
+    ``lambda_data`` 的监督 MSE，无物理开销。``physics_loss`` 取 ``none``、
+    ``full_domain_curl`` 或 ``masked_curl``。``epsilon``、``wavelength_um``、
+    ``resolution`` 仅物理项需要，但放入签名以保证调用方始终传递完整上下文。
 
-    The supervised term uses ``prediction`` and ``target`` as given. The physics
-    term uses ``physics_prediction`` when supplied, otherwise ``prediction``;
-    that tensor must be in raw FDTD scale for the physics term to be physically
-    meaningful.
+    监督项直接用给定的 ``prediction`` 与 ``target``。物理项在提供
+    ``physics_prediction`` 时用它，否则用 ``prediction``；该张量须为 FDTD 原始
+    尺度，物理项才有物理意义。
     """
     total, _data, _physics = loss_components(
         prediction,
@@ -92,18 +85,16 @@ def loss_components(
     clean_interior_mask: torch.Tensor | None = None,
     physics_prediction: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return ``(total_loss, data_loss, physics_loss)`` as separate scalars.
+    """返回 ``(total_loss, data_loss, physics_loss)`` 三个独立标量。
 
-    ``data_loss`` is the supervised MSE in the prediction/target space (standardized
-    space during training, matching the existing supervised baseline behaviour),
-    averaged over the batch. The returned ``physics_loss`` is the mean selected
-    Maxwell curl residual in raw FDTD scale; it is ``0.0`` (a detached scalar)
-    when ``lambda_physics == 0`` or ``physics_loss == "none"`` so the physics
-    path is skipped entirely. ``total_loss`` is ``lambda_data * data_loss +
-    lambda_physics * physics_loss``.
+    ``data_loss`` 是预测/目标空间（训练时为标准化空间，与现有监督基线行为一致）
+    的监督 MSE，按 batch 平均。返回的 ``physics_loss`` 是所选 Maxwell curl
+    residual 在 FDTD 原始尺度下的均值；当 ``lambda_physics == 0`` 或
+    ``physics_loss == "none"`` 时为 ``0.0``（detached 标量），从而整体跳过物理
+    路径。``total_loss = lambda_data * data_loss + lambda_physics * physics_loss``。
 
-    The same formula is used for train and validation. Validation callers must
-    run this under ``torch.no_grad()`` so there is no backward pass.
+    训练与 validation 使用同一公式。validation 调用方须在 ``torch.no_grad()``
+    下运行，确保无反向传播。
     """
     if physics_loss not in SUPPORTED_PHYSICS_LOSSES:
         raise ValueError(
@@ -134,8 +125,7 @@ def loss_components(
             resolution=resolution,
             mask=clean_interior_mask,
         )
-    # maxwell_curl_residual returns a per-batch [B] tensor; average to a scalar
-    # so it composes with the scalar supervised term.
+    # maxwell_curl_residual 返回按 batch 的 [B] 张量；取均值为标量，以便与标量监督项组合。
     physics_term = physics_term.mean()
     total = lambda_data * data_term + lambda_physics * physics_term
     return total, data_term.detach(), physics_term.detach()

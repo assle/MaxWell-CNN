@@ -1,14 +1,8 @@
-"""Training run plot generation from persisted metrics (ADR-0006).
+"""从持久化 metrics 生成 Training run 图（ADR-0006）。
 
-Generates paper-friendly diagnostic plots from a finished Training run's
-``metrics.jsonl`` (per-epoch train/validation rows) and ``summary.json`` (test
-results for ``best_validation.pt`` / ``final.pt``). Plots are written once after
-training completes; they are never updated per epoch and never recompute model
-predictions. No per-case metric files are read or written.
+从一个已完成 Training run 的 ``metrics.jsonl``（按 epoch 的 train/validation 行）与 ``summary.json``（``best_validation.pt`` / ``final.pt`` 的 test 结果）生成面向论文的诊断图。图在训练完成后一次性写出；不按 epoch 更新，也不重算模型预测。不读写 per-case metric 文件。
 
-Training code lives behind a separate module boundary from FDTD generation
-(ADR-0005); this module must not import the Meep backend. It only depends on
-matplotlib (non-interactive ``Agg`` backend) and the standard library.
+训练代码位于与 FDTD 生成分离的模块边界之后（ADR-0005）；本模块不得 import Meep 后端，仅依赖 matplotlib（非交互 ``Agg`` 后端）与标准库。
 """
 from __future__ import annotations
 
@@ -22,7 +16,7 @@ matplotlib.use("Agg", force=True)
 import matplotlib.pyplot as plt  # noqa: E402
 
 
-# The five plots every Training run produces when ``outputs.plot`` is true.
+# 当 ``outputs.plot`` 为真时，每个 Training run 产出的五张图。
 PLOT_FILENAMES: tuple[str, ...] = (
     "loss_curve.png",
     "loss_components_curve.png",
@@ -33,14 +27,9 @@ PLOT_FILENAMES: tuple[str, ...] = (
 
 
 def generate_run_plots(run_dir: str | Path) -> list[Path]:
-    """Generate all Training run plots from persisted metrics/summary.
+    """从持久化 metrics/summary 生成全部 Training run 图。
 
-    ``run_dir`` is a finished Training run directory containing
-    ``metrics.jsonl`` and (optionally) ``summary.json``. Plots are written to
-    ``run_dir/plots/``. Returns the list of written plot paths in
-    ``PLOT_FILENAMES`` order. Missing optional inputs are tolerated (a plot may
-    be skipped by writing nothing is avoided; instead an empty-axis figure is
-    still produced so the file set is stable).
+    ``run_dir`` 是一个已完成 Training run 目录，含 ``metrics.jsonl`` 与（可选）``summary.json``。图写入 ``run_dir/plots/``。按 ``PLOT_FILENAMES`` 顺序返回已写图路径列表。缺失的可选输入被容忍（不会因跳过而不写文件；而是仍生成空轴图，使文件集合稳定）。
     """
     run_dir = Path(run_dir)
     plots_dir = run_dir / "plots"
@@ -192,11 +181,9 @@ def _plot_physics_residual_curve(
     train: list[dict[str, Any]],
     validation: list[dict[str, Any]],
 ) -> Path:
-    """Train/validation physics residual trend.
+    """train/validation physics residual 趋势。
 
-    Per-epoch rows carry a scalar ``physics_residual`` (mean over the split).
-    Summary-style median/p90 physics residual fields are not written per epoch,
-    so the scalar is plotted directly for both splits.
+    按 epoch 的行带标量 ``physics_residual``（split 上的均值）。median/p90 风格的 physics residual 字段不按 epoch 写出，故两个 split 都直接绘制该标量。
     """
     path = plots_dir / "physics_residual_curve.png"
     fig, ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
@@ -221,12 +208,9 @@ def _plot_physics_residual_curve(
 def _plot_per_channel_relative_error(
     plots_dir: Path, summary: dict[str, Any]
 ) -> Path:
-    """Grouped bar plot of per-channel relative field error for best/final test.
+    """best/final test 的 per-channel relative field error 分组柱状图。
 
-    Reads ``per_channel_relative_field_error`` from the ``best_validation.test``
-    and ``final.test`` sections of ``summary.json``. Each section maps a channel
-    name to a ``{mean, median, p90, max}`` summary; the ``median`` is plotted.
-    Does not recompute predictions.
+    从 ``summary.json`` 的 ``best_validation.test`` 与 ``final.test`` 段读取 ``per_channel_relative_field_error``。每段把通道名映射到 ``{mean, median, p90, max}`` 汇总；绘制 ``median``。不重算预测。
     """
     path = plots_dir / "per_channel_relative_error.png"
     groups: dict[str, dict[str, float]] = {}
@@ -242,7 +226,7 @@ def _plot_per_channel_relative_error(
         ax.set_title("Per-channel relative error (no summary data)")
         return _save_fig(fig, path)
 
-    # Stable channel order from the first available group.
+    # 取首个可用 group 的稳定通道顺序。
     channels: list[str] = []
     for group in groups.values():
         for name in group:
@@ -266,7 +250,7 @@ def _plot_per_channel_relative_error(
 
 
 def _channel_medians(per_channel: dict[str, Any]) -> dict[str, float]:
-    """Extract the median summary per channel from a per-channel metric dict."""
+    """从 per-channel metric dict 中提取每通道的 median 汇总。"""
     out: dict[str, float] = {}
     for name, value in per_channel.items():
         if isinstance(value, dict):

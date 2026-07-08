@@ -1,30 +1,16 @@
-"""Maxwell curl residual for the TMz steady-state complex fields.
+"""TMz 稳态复数场的 Maxwell curl residual。
 
-Reconstructs complex ``Hx``, ``Hy``, ``Ez`` from the exported real/imag field
-channels and evaluates the first-order Maxwell curl residual by finite
-differences. The residual is evaluated in the FDTD dataset's **normalized
-training units** (CONTEXT.md: Normalized training units): micrometre
-coordinates, Meep-style ``omega = 2*pi/lambda`` frequency, and relative
-permittivity ``epsilon`` from the dataset. No SI constants (epsilon0, mu0, c0)
-appear anywhere.
+从导出的实/虚场通道重建复数 ``Hx``、``Hy``、``Ez``，用有限差分求一阶 Maxwell curl residual。残差在 FDTD 数据集的 **归一化训练单位**（CONTEXT.md: Normalized training units）下计算：微米坐标、Meep 风格 ``omega = 2*pi/lambda`` 频率、数据集的相对介电常数 ``epsilon``。不出现任何 SI 常数（epsilon0、mu0、c0）。
 
-Convention: time-harmonic fields use ``exp(-i omega t)``, so the frequency-domain
-Maxwell curl equations for the TMz polarization (fields ``Ez``, ``Hx``, ``Hy``,
-non-magnetic ``mu = 1``) are:
+约定：时谐场用 ``exp(-i omega t)``，故 TMz 极化（场 ``Ez``、``Hx``、``Hy``，非磁性 ``mu = 1``）的频域 Maxwell curl 方程为：
 
     Faraday (x):   dEz/dy            =  i omega Hx
     Faraday (y):  -dEz/dx            =  i omega Hy
     Ampere  (z):   dHy/dx - dHx/dy   = -i omega epsilon Ez
 
-The residual stacks the imbalance of these three relations over the exported
-monitor region. **Clean-interior masking** (excluding source-plane neighborhoods,
-monitor boundaries, and material-interface bands) is deferred to a future issue;
-the first version uses the full-domain residual.
+残差把这三个关系的不平衡在导出 monitor 区域上叠加。**Clean-interior masking**（排除光源平面邻域、monitor 边界、材料界面带）推迟到后续 issue；第一版用 full-domain residual。
 
-Field values must be supplied in **raw FDTD scale**: if a caller has standardized
-predictions, it must ``inverse_transform`` them first (see
-``FieldChannelStandardizer``). This module must not import the Meep backend
-(ADR-0005).
+场值须以 **FDTD 原始尺度** 给出：若调用方已标准化预测，须先 ``inverse_transform``（见 ``FieldChannelStandardizer``）。本模块不得 import Meep 后端（ADR-0005）。
 """
 from __future__ import annotations
 
@@ -33,7 +19,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-# HDF5 field channel contract (CONTEXT.md: Field channel order).
+# HDF5 场通道契约（CONTEXT.md: Field channel order）。
 _HX_REAL, _HX_IMAG, _HY_REAL, _HY_IMAG, _EZ_REAL, _EZ_IMAG = range(6)
 
 
@@ -53,13 +39,9 @@ def build_clean_interior_mask(
     interface_exclusion_um: float = 0.1,
     min_valid_fraction: float = 0.01,
 ) -> torch.Tensor:
-    """Boolean full-grid mask for clean-interior physics residual evaluation.
+    """用于 clean-interior 物理残差评估的布尔全场掩膜。
 
-    The mask starts from the full-domain monitor grid and excludes monitor-edge
-    bands, source-plane neighborhoods, and material-interface bands. Widths are
-    supplied in micrometres and converted using the case's Meep resolution
-    (pixels per micrometre). ``epsilon`` has shape ``[B, Ny, Nx]`` or
-    ``[Ny, Nx]``; the return shape matches the batched/full-grid epsilon shape.
+    掩膜从 full-domain monitor 网格出发，排除 monitor 边缘带、光源平面邻域、材料界面带。宽度以微米给出，用该 case 的 Meep 分辨率（每微米像素数）换算。``epsilon`` 形状为 ``[B, Ny, Nx]`` 或 ``[Ny, Nx]``；返回形状与 batched/全场 epsilon 一致。
     """
     squeezed = False
     if epsilon.dim() == 2:
@@ -138,11 +120,9 @@ def build_clean_interior_mask(
 
 
 def reconstruct_complex_fields(fields: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Reconstruct complex ``Hx``, ``Hy``, ``Ez`` from a real-valued field tensor.
+    """从实值场张量重建复数 ``Hx``、``Hy``、``Ez``。
 
-    ``fields`` has shape ``[B, 6, Ny, Nx]`` (or ``[6, Ny, Nx]``) in the HDF5
-    channel order ``hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag``.
-    Returns three complex64 tensors of shape ``[B, Ny, Nx]`` (or ``[Ny, Nx]``).
+    ``fields`` 形状为 ``[B, 6, Ny, Nx]``（或 ``[6, Ny, Nx]``），通道顺序为 HDF5 的 ``hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag``。返回三个 complex64 张量，形状 ``[B, Ny, Nx]``（或 ``[Ny, Nx]``）。
     """
     if fields.dim() == 3:
         hx = torch.complex(fields[_HX_REAL], fields[_HX_IMAG])
@@ -158,10 +138,9 @@ def reconstruct_complex_fields(fields: torch.Tensor) -> tuple[torch.Tensor, torc
 
 
 def finite_difference_x(f: torch.Tensor, *, dx: float) -> torch.Tensor:
-    """Central finite difference along the last (x) axis: df/dx.
+    """沿最后（x）轴的中心有限差分：df/dx。
 
-    Accepts real or complex tensors of shape ``[..., Ny, Nx]``. Returns
-    ``[..., Ny, Nx-2]`` (one-cell shrink on each x-side).
+    接受形状 ``[..., Ny, Nx]`` 的实或复张量。返回 ``[..., Ny, Nx-2]``（x 两侧各缩一格）。
     """
     if f.shape[-1] < 3:
         raise ValueError(f"need at least 3 points along x; got {f.shape[-1]}")
@@ -169,10 +148,9 @@ def finite_difference_x(f: torch.Tensor, *, dx: float) -> torch.Tensor:
 
 
 def finite_difference_y(f: torch.Tensor, *, dy: float) -> torch.Tensor:
-    """Central finite difference along the second-to-last (y) axis: df/dy.
+    """沿倒数第二（y）轴的中心有限差分：df/dy。
 
-    Accepts real or complex tensors of shape ``[..., Ny, Nx]``. Returns
-    ``[..., Ny-2, Nx]`` (one-cell shrink on each y-side).
+    接受形状 ``[..., Ny, Nx]`` 的实或复张量。返回 ``[..., Ny-2, Nx]``（y 两侧各缩一格）。
     """
     if f.shape[-2] < 3:
         raise ValueError(f"need at least 3 points along y; got {f.shape[-2]}")
@@ -186,21 +164,16 @@ def maxwell_curl_residual(
     wavelength_um: float,
     resolution: int,
 ) -> torch.Tensor:
-    """First-order Maxwell curl residual (full-domain) in normalized training units.
+    """归一化训练单位下的一阶 Maxwell curl residual（full-domain）。
 
     Args:
-        fields: ``[B, 6, Ny, Nx]`` (or ``[6, Ny, Nx]``) raw-scale real/imag field
-            channels. Must be de-standardized before this call.
-        epsilon: ``[B, Ny, Nx]`` (or ``[Ny, Nx]``) relative-permittivity map.
-        wavelength_um: source wavelength in micrometres (background-medium
-            convention); ``omega = 2*pi/lambda``.
-        resolution: Meep grid resolution (pixels per um); ``dx = dy = 1/resolution``.
+        fields: ``[B, 6, Ny, Nx]``（或 ``[6, Ny, Nx]``）raw-scale 实/虚场通道，调用前须去标准化。
+        epsilon: ``[B, Ny, Nx]``（或 ``[Ny, Nx]``）相对介电常数图。
+        wavelength_um: 光源波长（微米，背景介质约定）；``omega = 2*pi/lambda``。
+        resolution: Meep 网格分辨率（每微米像素数）；``dx = dy = 1/resolution``。
 
     Returns:
-        A ``[B]`` tensor of mean-squared residual magnitudes per batch element
-        (a scalar if the input is unbatched). Lower is more Maxwell-consistent;
-        an exact plane-wave solution in a homogeneous medium is ~0 up to
-        finite-difference discretization.
+        每个 batch 元素的均方残差幅度张量 ``[B]``（无 batch 时为标量）。越小越符合 Maxwell；均匀介质中的精确平面波解在有限差分离散误差内约为 0。
     """
     squeezed = False
     if fields.dim() == 3:
@@ -240,12 +213,9 @@ def masked_maxwell_curl_residual(
     resolution: int,
     mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Maxwell curl residual aggregated only over clean-interior mask points.
+    """仅在 clean-interior 掩膜点上聚合的 Maxwell curl residual。
 
-    ``mask`` is a boolean full-grid tensor with the same ``[B, Ny, Nx]`` (or
-    ``[Ny, Nx]``) shape as ``epsilon``. The finite-difference residual lives on
-    the common interior ``[1:-1, 1:-1]`` region, so the same crop is applied to
-    the mask before aggregation.
+    ``mask`` 是与 ``epsilon`` 同形 ``[B, Ny, Nx]``（或 ``[Ny, Nx]``）的布尔全场张量。有限差分残差位于公共内部 ``[1:-1, 1:-1]`` 区域，因此聚合前对掩膜做同样裁剪。
     """
     squeezed = False
     if fields.dim() == 3:
@@ -296,18 +266,16 @@ def _curl_residual_squared(
     wavelength_um: float,
     resolution: int,
 ) -> torch.Tensor:
-    """Per-grid-point squared curl residual on the common FD interior."""
+    """公共 FD 内部上的逐格点平方 curl residual。"""
     dx = 1.0 / float(resolution)
     omega = 2.0 * math.pi / float(wavelength_um)
-    # Meep normalized units: non-magnetic mu = 1.
+    # Meep 归一化单位：非磁性 mu = 1。
     hx, hy, ez = reconstruct_complex_fields(fields)
     eps = epsilon.to(torch.complex64)
 
-    # Central differences shrink the differenced axis by 2 cells (a derivative at
-    # index i uses i-1 and i+1). Each curl relation is exact on the interior
-    # [1:-1] of its differenced axis. Align all three on the common
-    # [B, Ny-2, Nx-2] region by cropping the non-differenced axis of each
-    # derivative and cropping both axes of the raw fields.
+    # 中心差分使被差分轴缩短 2 个格点（索引 i 处的导数用 i-1 与 i+1）。每个 curl
+    # 关系在其被差分轴的内部 [1:-1] 上精确。把三者对齐到公共 [B, Ny-2, Nx-2]
+    # 区域：对每个导数裁剪其非差分轴，对原始场裁剪两个轴。
     def _both(t: torch.Tensor) -> torch.Tensor:
         return t[:, 1:-1, 1:-1]
 
@@ -317,18 +285,18 @@ def _curl_residual_squared(
     def _y_only(t: torch.Tensor) -> torch.Tensor:  # derivative shrank x, crop y
         return t[:, 1:-1, :]
 
-    # Faraday: i*omega*Hx = dEz/dy,  i*omega*Hy = -dEz/dx
+    # Faraday：i*omega*Hx = dEz/dy，i*omega*Hy = -dEz/dx
     dEz_dy = _x_only(finite_difference_y(ez, dy=dx))   # [B, Ny-2, Nx-2]
     dEz_dx = _y_only(finite_difference_x(ez, dx=dx))   # [B, Ny-2, Nx-2]
 
     r_hx = dEz_dy - 1j * omega * _both(hx)
     r_hy = -dEz_dx - 1j * omega * _both(hy)
 
-    # Ampere: -i*omega*epsilon*Ez = dHy/dx - dHx/dy
+    # Ampere：-i*omega*epsilon*Ez = dHy/dx - dHx/dy
     dHy_dx = _y_only(finite_difference_x(hy, dx=dx))   # [B, Ny-2, Nx-2]
     dHx_dy = _x_only(finite_difference_y(hx, dy=dx))   # [B, Ny-2, Nx-2]
     r_ez = dHy_dx - dHx_dy + 1j * omega * _both(eps) * _both(ez)
 
-    # Per-batch mean squared magnitude across the three curl relations.
+    # 三个 curl 关系上的 per-batch 均方幅度。
     residual_sq = (r_hx.abs() ** 2 + r_hy.abs() ** 2 + r_ez.abs() ** 2)
     return residual_sq

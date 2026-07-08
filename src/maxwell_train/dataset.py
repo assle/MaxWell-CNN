@@ -1,13 +1,11 @@
-"""HDF5 training-dataset loader for fixed-shape FDTD datasets.
+"""定形 FDTD 数据集的 HDF5 训练侧加载器。
 
-Reads a multi-case HDF5 file produced by the FDTD generation side (ADR-0003) and
-exposes one row at a time as raw epsilon, raw steady-state complex fields, and
-per-case scalar parameters. Field values are returned untouched in their original
-FDTD scale; channel standardization is a separate training-side concern.
+逐行读取 FDTD 生成侧产出的多 case HDF5 文件（ADR-0003），每次返回一行：
+原始 epsilon、原始稳态复数场、按 case 的标量参数。场值原样返回，保持 FDTD
+原始尺度；通道标准化是训练侧单独的职责。
 
-Training code lives behind a separate module boundary from FDTD generation
-(ADR-0005); this module only depends on h5py + NumPy + stdlib and must not
-import the Meep backend.
+训练代码位于与 FDTD 生成分离的模块边界之后（ADR-0005）；本模块仅依赖
+h5py + NumPy + 标准库，不得 import Meep 后端。
 """
 from __future__ import annotations
 
@@ -18,14 +16,12 @@ from typing import Any
 import h5py
 import numpy as np
 
-
-# The stable HDF5 field-channel contract (CONTEXT.md: Field channel order).
-_EXPECTED_FIELD_CHANNEL_COUNT = 6
+from maxwell_train.fields import NUM_FIELD_CHANNELS
 
 
 @dataclass(frozen=True)
 class DatasetRow:
-    """One simulation case read from the HDF5 dataset, in raw FDTD scale."""
+    """从 HDF5 数据集读出的一条 simulation case，保持 FDTD 原始尺度。"""
 
     case_id: int
     epsilon: np.ndarray  # [Ny, Nx]
@@ -35,17 +31,16 @@ class DatasetRow:
     params: dict[str, dict[str, Any]]
 
 
-# Columnar parameter groups stored per-case in the HDF5 file (ADR-0003).
+# HDF5 文件中按 case 列式存储的参数组（ADR-0003）。
 _PARAM_GROUPS = ("lens_params", "simulation_params", "material_params")
 
 
 class HDF5FieldDataset:
-    """Random-access view over a fixed-shape FDTD HDF5 dataset.
+    """对定形 FDTD HDF5 数据集的随机访问视图。
 
-    The file is opened read-only and kept open for the lifetime of the object so
-    rows can be indexed cheaply. ``len(dataset)`` is the number of completed
-    cases; ``dataset[i]`` returns the i-th case aligned across ``case_id``,
-    ``epsilon``, ``fields``, and every columnar parameter.
+    文件以只读方式打开并在对象生命周期内保持打开，以便低成本按下标取行。
+    ``len(dataset)`` 为已完成 case 数；``dataset[i]`` 返回第 i 个 case，其
+    ``case_id``、``epsilon``、``fields`` 与各列式参数对齐。
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -71,7 +66,7 @@ class HDF5FieldDataset:
 
     @property
     def shape(self) -> tuple[int, int, int]:
-        # (num_cases, Ny, Nx) — the single fixed tensor shape for this dataset.
+        # (num_cases, Ny, Nx) -- 本数据集唯一的定形张量形状。
         return (self._num_cases, self._ny, self._nx)
 
     @property
@@ -129,9 +124,9 @@ class HDF5FieldDataset:
             raise ValueError(
                 f"/fields must have shape [N, 6, Ny, Nx]; got {fields_shape}"
             )
-        if fields_shape[1] != _EXPECTED_FIELD_CHANNEL_COUNT:
+        if fields_shape[1] != NUM_FIELD_CHANNELS:
             raise ValueError(
-                f"/fields must have exactly {_EXPECTED_FIELD_CHANNEL_COUNT} channels; "
+                f"/fields must have exactly {NUM_FIELD_CHANNELS} channels; "
                 f"got {fields_shape[1]}"
             )
 
@@ -144,9 +139,8 @@ class HDF5FieldDataset:
         if n == 0:
             raise ValueError("HDF5 dataset has zero cases")
 
-        # All rows must share the same exported grid — verified structurally above
-        # (a single HDF5 dataset has one fixed element shape), and the per-row
-        # grid is (ny, nx).
+        # 所有行必须共享同一导出网格 -- 上面已做结构性校验
+        # （单个 HDF5 dataset 只有一个定形元素形状），per-row 网格为 (ny, nx)。
 
         if "wavelength_um" not in self._h5:
             raise ValueError("HDF5 dataset is missing /wavelength_um")

@@ -1,3 +1,3 @@
-"""FDTD data generation utilities for 2D biconvex lens simulations."""
+"""用于 2D 双凸透镜仿真的 FDTD 数据生成工具。"""
 
 __version__ = "0.1.0"

@@ -74,6 +74,9 @@ field channels:
 configs/train_unet_*.yaml
   一次训练使用的配置：数据、split、输入通道、模型、loss、输出目录
 
+src/maxwell_train/fields.py
+  导出场通道顺序与数量的单一来源（field channel 契约的代码侧镜像；权威来源仍是 HDF5 属性 field_component_order）
+
 src/maxwell_train/config.py
   读取并校验训练配置
 
@@ -101,11 +104,17 @@ src/maxwell_train/physics.py
 src/maxwell_train/metrics.py
   训练后/验证时报告的指标
 
+src/maxwell_train/evaluation.py
+  评估器：持有物理上下文一次，承载 train/validation/test 评估、损失分项与 clean-interior 掩膜构造
+
+src/maxwell_train/checkpoint.py
+  checkpoint 的保存 / 加载 / 重建（payload schema 的唯一 owner）
+
 src/maxwell_train/experiment.py
   创建 runs/<Training run>/ 并保存 manifest、metrics、summary、checkpoints
 
 src/maxwell_train/train.py
-  训练入口，串起整个流程
+  训练入口（编排层）：串起数据加载、切分、训练循环与评估；评估与检查点逻辑分别下沉到 evaluation.py 与 checkpoint.py
 ```
 
 ## 训练流程

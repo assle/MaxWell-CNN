@@ -14,6 +14,7 @@ import pytest
 torch = pytest.importorskip("torch")  # skips when PyTorch is absent
 
 from maxwell_train import train as train_module  # noqa: E402
+from maxwell_train import evaluation as evaluation_module  # noqa: E402
 
 FIELD_COMPONENT_ORDER = ("hx_real", "hx_imag", "hy_real", "hy_imag", "ez_real", "ez_imag")
 
@@ -289,7 +290,7 @@ def test_nonzero_lambda_physics_reports_nonzero_physics_loss(tmp_path: Path):
 
 
 def test_masked_curl_training_uses_masked_loss_family(tmp_path: Path, monkeypatch):
-    original_loss_components = train_module.loss_components
+    original_loss_components = evaluation_module.loss_components
     calls: list[dict[str, bool | str | None]] = []
 
     def spy_loss_components(*args, **kwargs):
@@ -302,7 +303,7 @@ def test_masked_curl_training_uses_masked_loss_family(tmp_path: Path, monkeypatc
         )
         return original_loss_components(*args, **kwargs)
 
-    monkeypatch.setattr(train_module, "loss_components", spy_loss_components)
+    monkeypatch.setattr(evaluation_module, "loss_components", spy_loss_components)
 
     run_dir = _run_training(
         tmp_path,

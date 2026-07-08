@@ -68,12 +68,9 @@ _COLUMNAR_GROUPS = ("lens_params", "simulation_params", "material_params")
 
 
 class HDF5DatasetWriter:
-    """Append-capable multi-case HDF5 writer for one FDTD dataset.
+    """一份 FDTD dataset 的可追加多 case HDF5 writer。
 
-    Creates resizable datasets on the first appended case and grows them by one row
-    per completed case. If the batch stops mid-run, the file keeps only the completed
-    rows. Per-case scalars live in columnar parameter groups; schema-wide constants
-    remain file-level attributes (ADR-0003).
+    在首个追加 case 时创建可 resize 的 dataset，每完成一个 case 增长一行。若 batch 中途停止，文件只保留已完成行。per-case 标量存于列式参数组；schema 级常量为文件级属性（ADR-0003）。
     """
 
     def __init__(self, path: str | Path, planned_case_count: int) -> None:

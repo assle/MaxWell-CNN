@@ -1,5 +1,5 @@
-"""Surrogate-model architectures for the first-version training workflow.
+"""第一版训练流程的替代模型架构。
 
-Kept behind the training-side module boundary (ADR-0005): model code must not
-import the Meep backend. Architectures depend only on PyTorch.
+位于训练侧模块边界之后（ADR-0005）：模型代码不得 import Meep 后端，
+仅依赖 PyTorch。
 """

@@ -28,19 +28,19 @@ def biconvex_mask(x_um: np.ndarray, y_um: np.ndarray, lens: LensConfig) -> np.nd
     half_aperture = lens.aperture_um / 2.0
     half_thickness = lens.center_thickness_um / 2.0
     radius = lens.radius_of_curvature_um
-    # Each spherical surface's vertex lies on the optical axis at +/- half_thickness,
-    # so its center of curvature is (radius - half_thickness) from the lens center.
-    # (The brief's `+/- sag` offset placed the vertices at +/-(half_thickness + sag),
-    #  which the |x| <= half_thickness clip then cut away, yielding a rectangle rather
-    #  than a biconvex lens; the vertices must sit at +/- half_thickness instead.)
+    # 每个球面的顶点位于光轴上 +/- half_thickness 处，
+    # 故其曲率中心距透镜中心 (radius - half_thickness)。
+    # （brief 中 `+/- sag` 偏移把顶点放在 +/-(half_thickness + sag)，
+    #  随后 |x| <= half_thickness 裁剪将其切掉，得到矩形而非双凸透镜；
+    #  顶点应位于 +/- half_thickness。）
     left_center_x = -half_thickness + radius
     right_center_x = half_thickness - radius
     inside_aperture = np.abs(y_local) <= half_aperture
     right_of_left_surface = (x_local - left_center_x) ** 2 + y_local**2 <= radius**2
     left_of_right_surface = (x_local - right_center_x) ** 2 + y_local**2 <= radius**2
-    # The two spherical surfaces already bound |x| <= half_thickness (their vertices),
-    # so an explicit |x| <= half_thickness term is redundant; omitting it also avoids a
-    # floating-point asymmetry where a non-antisymmetric grid straddles that flat edge.
+    # 两个球面已由其顶点限定 |x| <= half_thickness，
+    # 故显式的 |x| <= half_thickness 项冗余；省略它还可避免非反对称网格横跨该平边
+    # 时的浮点不对称。
     return inside_aperture & right_of_left_surface & left_of_right_surface
 
 
