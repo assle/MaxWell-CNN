@@ -324,6 +324,14 @@ checkpoints/final.pt
 3. full-domain physics residual 可能混入 source、边界、材料界面噪声。
 ```
 
+代表性 masked residual 消融结果已经归档到：
+
+```text
+docs/reports/2026-07-08-masked-residual-ablation.md
+```
+
+当前推荐的 physics-informed 折中候选是 `masked_curl 3e-4`：它的 `relative_field_error_median` 仍有竞争力，同时 `relative_field_error_p90` 和 `masked_pred_residual` 在代表性对比中最好。
+
 ## 下一阶段的清晰问题
 
 下一阶段不是“再找一个更好的 lambda”。
