@@ -14,6 +14,9 @@ known material_function/epsilon_func divergence.
 """
 from __future__ import annotations
 
+import cmath
+import dataclasses
+import math
 import sys
 import types
 
@@ -101,3 +104,44 @@ def test_build_simulation_uses_epsilon_func_and_empty_geometry(fake_meep):
     far_outside = _FakeVector3(config.lens.lens_center_x_um, config.lens.lens_center_y_um + 100.0, 0.0)
     assert epsilon_func(lens_center) == config.materials.epsilon_lens
     assert epsilon_func(far_outside) == config.materials.epsilon_air
+
+
+def test_build_simulation_source_carries_phase_ramp_amp_func(fake_meep):
+    """ADR-0014: the line source must carry a transverse phase-ramp amp_func.
+
+    A uniform-amplitude line source plus ``k_point`` cannot deflect the wave when
+    all four sides are PML; the incident angle only takes effect via an
+    ``amp_func = exp(i k_y y)`` phase ramp (``k_y = k0 sin(theta)``). This pins
+    that contract on the trusted single-case path (ADR-0004 boundary test).
+    """
+    from maxwell_fdtd.meep_backend import build_simulation
+
+    base = load_config("configs/fdtd_lens.yaml")
+    config = dataclasses.replace(
+        base,
+        source=dataclasses.replace(base.source, incident_angle_deg=30.0),
+    )
+    simulation, _ = build_simulation(config)
+
+    source = simulation.kwargs["sources"][0]
+    assert callable(source.kwargs["amp_func"])
+    # Amplitude stays the normalized 1.0; the ramp is multiplicative on top of it.
+    assert source.kwargs["amplitude"] == config.source.amplitude
+
+    # k_y = k0 sin(theta) with k0 = 2 pi / wavelength_um (background air eps=1),
+    # matching the training-side incident_field_prior phase reference.
+    theta = math.radians(30.0)
+    k_y = (2.0 * math.pi / config.source.wavelength_um) * math.sin(theta)
+
+    amp_func = source.kwargs["amp_func"]
+    for y in (-3.0, -1.5, 0.0, 1.5, 3.0):
+        got = amp_func(_FakeVector3(0.0, y, 0.0))
+        expected = cmath.exp(1j * k_y * y)
+        assert abs(got - expected) < 1e-12
+
+    # Normal incidence degenerates to a flat ramp (amp_func == 1 everywhere),
+    # so the ramp must not perturb the on-axis source.
+    on_axis = load_config("configs/fdtd_lens.yaml")  # incident_angle_deg = 0
+    sim0, _ = build_simulation(on_axis)
+    amp0 = sim0.kwargs["sources"][0].kwargs["amp_func"]
+    assert abs(amp0(_FakeVector3(0.0, 2.5, 0.0)) - 1.0) < 1e-12

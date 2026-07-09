@@ -39,6 +39,10 @@ SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out"}
 # 0 -> none，非零 -> full_domain_curl。
 SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
 
+# 预测目标词汇表（ADR-0015）：total = 总场（监督基线，默认）；
+# scattered = 散射场（总场减标定入射场先验；监督损失与标准化在散射场，评估与物理残差在重构总场）。
+SUPPORTED_PREDICTION_TARGETS = {"total", "scattered"}
+
 
 @dataclass(frozen=True)
 class DatasetConfig:
@@ -142,6 +146,7 @@ class TrainConfig:
     loss: LossConfig
     metrics: MetricsConfig
     outputs: OutputsConfig
+    prediction_target: str = "total"
 
 
 def _require(mapping: dict[str, Any], key: str, context: str) -> Any:
@@ -253,6 +258,8 @@ def load_train_config(path: str | Path) -> TrainConfig:
         dataset_hash=bool(outputs_raw.get("dataset_hash", True)),
     )
 
+    prediction_target = str(raw.get("prediction_target", "total"))
+
     config = TrainConfig(
         dataset=dataset,
         split=split,
@@ -262,6 +269,7 @@ def load_train_config(path: str | Path) -> TrainConfig:
         loss=loss,
         metrics=metrics,
         outputs=outputs,
+        prediction_target=prediction_target,
     )
     validate_train_config(config)
     return config
@@ -281,6 +289,12 @@ def validate_train_config(config: TrainConfig) -> None:
         raise ValueError(
             f"unsupported split strategy {config.split.strategy!r}; "
             f"supported: {sorted(SUPPORTED_SPLIT_STRATEGIES)}"
+        )
+
+    if config.prediction_target not in SUPPORTED_PREDICTION_TARGETS:
+        raise ValueError(
+            f"unsupported prediction_target {config.prediction_target!r}; "
+            f"supported: {sorted(SUPPORTED_PREDICTION_TARGETS)}"
         )
 
     if config.loss.lambda_data < 0:

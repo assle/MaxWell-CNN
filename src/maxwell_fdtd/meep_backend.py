@@ -4,6 +4,9 @@
 """
 from __future__ import annotations
 
+import cmath
+import math
+
 import numpy as np
 
 from maxwell_fdtd.config import FDTDConfig, resolved_source_position_x_um
@@ -37,6 +40,16 @@ def build_simulation(config: FDTDConfig):
     frequency = 1.0 / config.source.wavelength_um
     theta = np.deg2rad(config.source.incident_angle_deg)
     k_point = mp.Vector3(np.cos(theta), np.sin(theta), 0)
+    # 倾斜平面波：给均匀振幅线源加横向相位坡度 amp_func = exp(i k_y y)，
+    # k_y = k0 sin(theta)、k0 = 2 pi / wavelength_um（背景空气 epsilon_air = 1.0）。
+    # k_point 在四边 PML 全包时只启用复值场模式、不能偏转均匀源；相位坡度才真正让
+    # 入射角改变场（ADR-0014）。相位参考与训练侧 incident_field_prior 一致：源平面
+    # 处入射 Ez = exp(i k_y y)，二者拆分散射场时精确对齐。
+    k_y = (2.0 * math.pi / config.source.wavelength_um) * math.sin(theta)
+
+    def amp_func(r):
+        return cmath.exp(1j * k_y * r.y)
+
     source_center_x = resolved_source_position_x_um(config)
     sources = [
         mp.Source(
@@ -45,6 +58,7 @@ def build_simulation(config: FDTDConfig):
             center=mp.Vector3(source_center_x, config.source.source_position_y_um, 0),
             size=mp.Vector3(0, sim_cfg.domain_size_y_um - 2 * sim_cfg.pml_thickness_um, 0),
             amplitude=config.source.amplitude,
+            amp_func=amp_func,
         )
     ]
     simulation = mp.Simulation(

@@ -72,6 +72,7 @@ def _write_tiny_config(
     epochs: int = 2,
     plot: bool = False,
     masked_residual_metrics: bool = False,
+    prediction_target: str = "total",
 ) -> None:
     loss_parts = [
         "lambda_data: 1.0",
@@ -105,6 +106,8 @@ def _write_tiny_config(
         f"""
             dataset:
               path: {dataset_path}
+
+            prediction_target: {prediction_target}
 
             split:
               strategy: parameter_held_out
@@ -154,6 +157,22 @@ def _read_metrics_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def test_scattered_target_training_run_evaluates_on_total(tmp_path: Path):
+    """ADR-0015: scattered 目标训练完成、产出指标，评估在重构总场上算。"""
+    run_dir = _run_training(tmp_path, prediction_target="scattered", epochs=1)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    assert rows
+    for row in rows:
+        # relative_field_error 在重构总场（散射 + 标定入射）上算，必须有限。
+        assert row["relative_field_error_median"] is not None
+        assert np.isfinite(row["relative_field_error_median"])
+    assert (run_dir / "summary.json").is_file()
+    assert (run_dir / "checkpoints" / "final.pt").is_file()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+
+
 def test_help_parses_config_flag():
     result = subprocess.run(
         [sys.executable, "-m", "maxwell_train.train", "--help"],
@@ -180,6 +199,7 @@ def _run_training(
     epochs: int = 2,
     plot: bool = False,
     masked_residual_metrics: bool = False,
+    prediction_target: str = "total",
 ) -> Path:
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
@@ -195,6 +215,7 @@ def _run_training(
         epochs=epochs,
         plot=plot,
         masked_residual_metrics=masked_residual_metrics,
+        prediction_target=prediction_target,
     )
 
     train_module.main(["--config", str(config_path)])

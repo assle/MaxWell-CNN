@@ -134,3 +134,25 @@ def build_input_channels(row: DatasetRow, *, channels: Iterable[str]) -> np.ndar
             raise ValueError(f"unsupported input channel: {name!r}")
 
     return np.stack(layers, axis=0).astype(np.float32)
+
+
+def incident_field_prior_fields(row: DatasetRow) -> np.ndarray:
+    """6 通道入射场先验，按 FIELD_COMPONENT_ORDER 堆叠为 ``[6, Ny, Nx]``。
+
+    与导出 ``fields`` 同通道顺序（hx_real, hx_imag, hy_real, hy_imag, ez_real,
+    ez_imag），以便直接与总场做散射场拆分（ADR-0015）。返回 float32、与 monitor
+    网格对齐。单位振幅、源平面相位为 0 的解析先验；FDTD 实际入射波幅度/相位与之
+    不一致，须在训练侧按 beta 标定后再相减（见 ``maxwell_train.target``）。
+    """
+    priors = incident_field_prior(row)
+    return np.stack(
+        [
+            priors["incident_hx_real"],
+            priors["incident_hx_imag"],
+            priors["incident_hy_real"],
+            priors["incident_hy_imag"],
+            priors["incident_ez_real"],
+            priors["incident_ez_imag"],
+        ],
+        axis=0,
+    ).astype(np.float32)

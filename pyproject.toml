@@ -27,3 +27,6 @@ packages = ["src/maxwell_fdtd"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "slow: marks tests as slow and optional",
+]

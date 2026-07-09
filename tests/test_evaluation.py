@@ -39,6 +39,7 @@ def _tiny_config(
     lambda_physics: float = 0.0,
     physics_loss: str = "none",
     masked_metrics_enabled: bool = False,
+    prediction_target: str = "total",
 ) -> TrainConfig:
     return TrainConfig(
         dataset=DatasetConfig(path=str(tmp_path / "data.h5")),
@@ -70,6 +71,7 @@ def _tiny_config(
         outputs=OutputsConfig(
             run_root=str(tmp_path / "runs"), run_label="test", plot=False, dataset_hash=False
         ),
+        prediction_target=prediction_target,
     )
 
 
@@ -177,7 +179,8 @@ def _tiny_loader(standardizer, n=3):
         standardizer.transform(rng.standard_normal((n, 6, NY, NX)).astype(np.float32))
     )
     epsilon = torch.ones(n, 1, NY, NX)
-    return DataLoader(TensorDataset(inputs, fields_std, epsilon), batch_size=2)
+    incident = torch.zeros(n, 6, NY, NX)  # total-mode tests ignore it
+    return DataLoader(TensorDataset(inputs, fields_std, epsilon, incident), batch_size=2)
 
 
 def test_collect_predictions_shapes_and_loss_metrics(tmp_path):
@@ -243,3 +246,62 @@ def test_test_checkpoint_evaluates_saved_model(tmp_path):
     for key in ("total_loss", "data_loss", "physics_loss", "relative_field_error_median"):
         assert key in metrics
     assert all(np.isfinite(metrics[k]) for k in ("total_loss", "data_loss", "physics_loss"))
+
+
+
+def test_reconstruct_total_in_scattered_mode_adds_incident(tmp_path):
+    """ADR-0015: scattered 目标下 reconstruct_total = destandardize + incident。"""
+    evaluator, _, standardizer = _make_evaluator(tmp_path, prediction_target="scattered")
+    rng = np.random.default_rng(7)
+    raw = rng.standard_normal((2, 6, NY, NX)).astype(np.float32)
+    pred_std = torch.from_numpy(standardizer.transform(raw)).requires_grad_(True)
+    incident = torch.from_numpy(rng.standard_normal((2, 6, NY, NX)).astype(np.float32))
+
+    total = evaluator.reconstruct_total(pred_std, incident)
+    expected = torch.from_numpy(raw) + incident
+    np.testing.assert_allclose(total.detach().numpy(), expected.numpy(), atol=1e-5)
+    # 可微：物理残差路径需保留 autograd 图。
+    total.sum().backward()
+    assert pred_std.grad is not None and torch.isfinite(pred_std.grad).all()
+
+
+def test_reconstruct_total_in_total_mode_ignores_incident(tmp_path):
+    """total 目标（监督基线）下 reconstruct_total = destandardize，忽略 incident。"""
+    evaluator, _, standardizer = _make_evaluator(tmp_path, prediction_target="total")
+    rng = np.random.default_rng(8)
+    raw = rng.standard_normal((2, 6, NY, NX)).astype(np.float32)
+    pred_std = torch.from_numpy(standardizer.transform(raw))
+    incident = torch.from_numpy(rng.standard_normal((2, 6, NY, NX)).astype(np.float32))
+
+    total = evaluator.reconstruct_total(pred_std, incident)
+    expected = torch.from_numpy(raw)
+    np.testing.assert_allclose(total.detach().numpy(), expected.numpy(), atol=1e-5)
+
+
+def test_scattered_roundtrip_pred_total_equals_target_total(tmp_path):
+    """ADR-0015 往返：pred_total = pred_sct + incident 与目标总场一致。
+
+    标准化在散射场上拟合；去标准化后加回标定入射场即重构总场，与原总场相对误差为 0。
+    """
+    from maxwell_train.metrics import relative_field_error_per_case
+    from maxwell_train.standardization import FieldChannelStandardizer
+    from maxwell_train.target import reconstruct_total_fields, scattered_fields
+
+    rng = np.random.default_rng(9)
+    # 真值总场与标定入射场（raw 尺度）。
+    total_raw = rng.standard_normal((3, 6, NY, NX)).astype(np.float32)
+    incident_raw = rng.standard_normal((3, 6, NY, NX)).astype(np.float32) * 0.3
+    scattered_raw = scattered_fields(total_raw, incident_raw)
+
+    standardizer = FieldChannelStandardizer.fit(scattered_raw)
+    # 模型"完美"预测散射场：pred_sct_std = transform(scattered_raw)。
+    pred_sct_std = torch.from_numpy(standardizer.transform(scattered_raw))
+    incident_t = torch.from_numpy(incident_raw)
+
+    evaluator, _, _ = _make_evaluator(tmp_path, prediction_target="scattered")
+    # 用该 standardizer 覆盖 _make_evaluator 内随机拟合的，保证往返精确。
+    evaluator._standardizer = standardizer
+    pred_total = evaluator.reconstruct_total(pred_sct_std, incident_t)
+
+    rel = relative_field_error_per_case(pred_total, torch.from_numpy(total_raw))
+    np.testing.assert_allclose(rel, np.zeros_like(rel), atol=1e-5)

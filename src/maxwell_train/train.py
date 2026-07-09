@@ -30,6 +30,7 @@ from maxwell_train.input_channels import build_input_channels
 from maxwell_train.models.unet import UNet
 from maxwell_train.standardization import FieldChannelStandardizer
 from maxwell_train.splits import build_split
+from maxwell_train.target import calibrated_incident_for_row, scattered_fields
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -59,15 +60,20 @@ def _materialize_split(
     dataset: HDF5FieldDataset,
     case_ids: np.ndarray,
     channels: list[str],
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, int]:
-    """为一组 case 构造输入张量、原始场目标与 epsilon。
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, int]:
+    """为一组 case 构造输入张量、原始总场目标、epsilon 与标定入射场。
 
-    返回 ``(inputs, fields_raw, epsilon, source_x_um, wavelength_um, resolution)``，其中 ``inputs`` 为 ``[N, C, Ny, Nx]``，``fields_raw``/``epsilon`` 为 ``[N, 6/1, Ny, Nx]``。数据集定形，所有 case 共享同一网格。
+    返回 ``(inputs, fields_raw, epsilon, source_x_um, incident, wavelength_um,
+    resolution)``。``inputs`` 为 ``[N, C, Ny, Nx]``，``fields_raw``/``epsilon``/
+    ``incident`` 为 ``[N, 6/1/6, Ny, Nx]``。``incident`` 是按 beta 标定到 FDTD 实际
+    尺度的解析入射场先验（ADR-0015），用于散射场拆分与总场重构；训练侧不 import
+    Meep（ADR-0005）。数据集定形，所有 case 共享同一网格。
     """
     rows = [dataset[int(cid)] for cid in case_ids]
     inputs = np.stack([build_input_channels(r, channels=channels) for r in rows], axis=0)
     fields = np.stack([r.fields for r in rows], axis=0)
     epsilon = np.stack([r.epsilon for r in rows], axis=0)
+    incident = np.stack([calibrated_incident_for_row(r) for r in rows], axis=0)
     source_x_um = np.asarray(
         [r.params["simulation_params"]["source_position_x_um"] for r in rows],
         dtype=np.float32,
@@ -79,6 +85,7 @@ def _materialize_split(
         torch.from_numpy(fields).float(),
         torch.from_numpy(epsilon).float().unsqueeze(1),  # [N,1,Ny,Nx]
         torch.from_numpy(source_x_um).float(),
+        torch.from_numpy(incident).float(),  # [N,6,Ny,Nx] 标定入射场
         wavelength_um,
         resolution,
     )
@@ -120,24 +127,34 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
         )
         split = build_split(case_ids=case_ids, incident_angle_deg=angles, split=config.split)
 
-        train_in, train_fields, train_eps, train_source_x, wavelength_um, resolution = _materialize_split(
+        train_in, train_fields, train_eps, train_source_x, train_incident, wavelength_um, resolution = _materialize_split(
             dataset, split.train, channels
         )
         if len(split.validation) > 0:
-            val_in, val_fields, val_eps, val_source_x, _, _ = _materialize_split(
+            val_in, val_fields, val_eps, val_source_x, val_incident, _, _ = _materialize_split(
                 dataset, split.validation, channels
             )
         else:
-            val_in = val_fields = val_eps = val_source_x = None
+            val_in = val_fields = val_eps = val_source_x = val_incident = None
         if len(split.test) > 0:
-            test_in, test_fields, test_eps, test_source_x, _, _ = _materialize_split(
+            test_in, test_fields, test_eps, test_source_x, test_incident, _, _ = _materialize_split(
                 dataset, split.test, channels
             )
         else:
-            test_in = test_fields = test_eps = test_source_x = None
+            test_in = test_fields = test_eps = test_source_x = test_incident = None
 
-        # 仅在 train split 上拟合标准化（不泄漏 val/test）。
-        standardizer = FieldChannelStandardizer.fit(train_fields.numpy())
+        # 仅在 train split 上拟合标准化（不泄漏 val/test）。散射场目标（ADR-0015）下，
+        # 标准化在散射场（总场 − 标定入射场）上拟合，把优化压力集中到透镜扰动。
+        prediction_target = config.prediction_target
+
+        def _target_raw_np(fields_np: np.ndarray, incident_np: np.ndarray) -> np.ndarray:
+            if prediction_target == "scattered":
+                return scattered_fields(fields_np, incident_np)
+            return np.asarray(fields_np, dtype=np.float32)
+
+        standardizer = FieldChannelStandardizer.fit(
+            _target_raw_np(train_fields.numpy(), train_incident.numpy())
+        )
 
         # Evaluator 持有物理上下文一次，后续评估 / 掩膜构造复用同一实例（架构 #1，Shape A）。
         evaluator = Evaluator(
@@ -148,31 +165,33 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
             resolution=resolution,
         )
 
-        def _std(t: torch.Tensor) -> torch.Tensor:
-            return torch.from_numpy(standardizer.transform(t.numpy())).float()
+        def _std_np(arr_np: np.ndarray) -> torch.Tensor:
+            return torch.from_numpy(standardizer.transform(arr_np)).float()
 
         train_inputs = train_in
-        train_targets_std = _std(train_fields)
+        train_targets_std = _std_np(_target_raw_np(train_fields.numpy(), train_incident.numpy()))
         train_epsilon = train_eps
         train_mask = evaluator.build_mask(train_epsilon, train_source_x)
-        train_tensors = [train_inputs, train_targets_std, train_epsilon]
+        # batch 布局：(inputs, targets_std, epsilon, incident[, mask])。
+        # incident = 标定入射场（raw 尺度），scattered 目标下用于重构总场。
+        train_tensors = [train_inputs, train_targets_std, train_epsilon, train_incident]
         if train_mask is not None:
             train_tensors.append(train_mask)
         train_ds = TensorDataset(*train_tensors)
         train_loader = DataLoader(train_ds, batch_size=config.training.batch_size, shuffle=True)
 
-        def _make_loader(inputs, fields, epsilon, source_x):
+        def _make_loader(inputs, fields, epsilon, source_x, incident):
             if inputs is None:
                 return None
-            targets_std = _std(fields)
-            tensors = [inputs, targets_std, epsilon]
+            targets_std = _std_np(_target_raw_np(fields.numpy(), incident.numpy()))
+            tensors = [inputs, targets_std, epsilon, incident]
             mask = evaluator.build_mask(epsilon, source_x)
             if mask is not None:
                 tensors.append(mask)
             return DataLoader(TensorDataset(*tensors), batch_size=config.training.batch_size)
 
-        val_loader = _make_loader(val_in, val_fields, val_eps, val_source_x)
-        test_loader = _make_loader(test_in, test_fields, test_eps, test_source_x)
+        val_loader = _make_loader(val_in, val_fields, val_eps, val_source_x, val_incident)
+        test_loader = _make_loader(test_in, test_fields, test_eps, test_source_x, test_incident)
 
         model = UNet(
             in_channels=config.model.in_channels,
@@ -280,13 +299,15 @@ def _train_one_epoch(
         inputs = inputs.to(device)
         targets_std = targets_std.to(device)
         epsilon = epsilon.to(device)
-        clean_mask = batch[3].to(device) if len(batch) > 3 else None
+        incident = batch[3].to(device)
+        clean_mask = batch[4].to(device) if len(batch) > 4 else None
         optimizer.zero_grad()
         pred_std = model(inputs)
 
         physics_prediction = None
         if evaluator.physics_enabled:
-            physics_prediction = evaluator.destandardize(pred_std)
+            # 物理残差在重构总场（散射 + 标定入射）上算（ADR-0015）。
+            physics_prediction = evaluator.reconstruct_total(pred_std, incident)
         loss, _data, _physics = evaluator.compute_loss(
             pred_std,
             targets_std,

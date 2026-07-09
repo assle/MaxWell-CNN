@@ -109,8 +109,8 @@ _Avoid_: TM, transverse magnetic mode
 _Avoid_: Scattered field, incident-subtracted field, snapshot, raw time series
 
 **Scattered-field prediction target**:
-训练侧把替代模型预测目标从总场改为散射场（导出总场减去解析入射场先验）的表述；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突。
-_Avoid_: Total-field prediction target, learned incident wave
+训练侧把替代模型预测目标从总场改为散射场（导出总场减去按复标量 beta 标定到 FDTD 实际尺度的解析入射场先验，而非单位振幅先验本身）；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 标定入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突（ADR-0015）。beta 标定是因为 FDTD 线源驱动入射波的幅度/相位与解析先验不一致。
+_Avoid_: Total-field prediction target, learned incident wave, raw prior subtraction (beta=1)
 
 **Field channel**:
 由物理场分量拆出的一个实值导出通道，例如 `Hx`、`Hy` 或 `Ez` 的实部或虚部。
