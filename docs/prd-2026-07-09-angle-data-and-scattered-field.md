@@ -1,3 +1,11 @@
+## 实施状态（2026-07-09，commit 0989a14）
+
+代码与测试已完成并提交 `main`；详见 `docs/reports/2026-07-09-angle-fix-convergence-and-scattered-calibration.md` 与 ADR-0014 / ADR-0015。
+
+- **已完成（代码+测试）**：Part A 相位坡度（`meep_backend` amp_func，实测 0°→60° rel_L2 ~1.44）；Part B 散射场目标（`prediction_target` 开关、`target.py` β 标定、`Evaluator.reconstruct_total`、散射场标准化、重构总场评估）。
+- **实施更正**：稳态收敛检查发现复值场全局相位漂移 + FDTD 入射幅度 |β|≠1，故 PRD 字面 `total − prior`（β=1）有害；改为 `total − β·prior`（β 全场拟合标定），即 user story 4 的真正实现。
+- **运行时待执行**：① 删旧 `data/lens_sweep_v1.h5` 后 `generate_batch` 重生成（sim_time=200 已够）；② A/B 训练（`train_unet_heprior_lphys_0` vs `train_unet_heprior_scattered_lphys_0`，及 masked 变体 `train_unet_heprior_scattered_lmasked_*`）。
+
 ## Problem Statement
 
 MaxWell-CNN 的 FDTD dataset 对 incident angle 不变：改变 `incident_angle_deg` 几乎不改变导出的 steady-state complex field（0°->70° 场 rel_L2 仅 0.37%）。这使 parameter-held-out split 里的"≥60° 外推"成了假外推--目标场近似不变，只有 incident field prior 输入随角度变（OOD），模型是被 OOD 输入误导，而非面对真实的角度外推。根因是 Meep 源为均匀线源 + `k_point`，而 `k_point` 在四边 PML 全包时不能偏转均匀源。

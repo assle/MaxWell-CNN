@@ -282,6 +282,34 @@ configs/archive/train_unet_heprior_lphys_1e-3.yaml
 incident H/E prior 的收益明显大于继续细调 full-domain lambda_physics。
 ```
 
+### C. 散射场预测目标 + masked 物理损失（ADR-0014 / ADR-0015，待重生成数据后训练）
+
+角度相位坡度修正后的新实验组。预测目标改为散射场（总场 − β 标定入射场先验）：
+监督损失与标准化在散射场、评估指标与物理残差在重构总场（散射 + 标定入射）。
+所有配置设 `prediction_target: scattered`。β 标定是因为 FDTD 入射波幅度/相位与
+解析单位先验不一致（见 `docs/reports/2026-07-09-angle-fix-convergence-and-scattered-calibration.md`）。
+
+代表配置：
+
+```text
+configs/train_unet_heprior_scattered_lphys_0.yaml        # 散射场 + 纯监督（A/B 对照 B 组 lphys_0）
+configs/train_unet_heprior_scattered_lmasked_1e-4.yaml   # 散射场 + masked 物理
+configs/train_unet_heprior_scattered_lmasked_3e-4.yaml
+configs/train_unet_heprior_scattered_lmasked_1e-3.yaml
+```
+
+这些实验回答的是：
+
+```text
+散射场目标（vs 总场目标）是否提升监督与 masked-physics 模型的角度外推？
+```
+
+前置条件：
+
+```text
+先用相位坡度修正后的 amp_func 重生成 data/lens_sweep_v1.h5（sim_time=200 已验证足够）。
+```
+
 ## 当前 runs 怎么看
 
 每个目录：
