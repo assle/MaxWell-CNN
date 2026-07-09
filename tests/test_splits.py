@@ -24,6 +24,24 @@ def _case_ids() -> np.ndarray:
     return np.arange(len(_angles()), dtype=np.int64)
 
 
+# issue #27: 加密 incident-angle 数据集 v2 的角度网格（0–55° step 2.5° + {60,65,70}）。
+_V2_ANGLE_BASE = np.array(
+    [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30, 32.5, 35,
+     37.5, 40, 42.5, 45, 47.5, 50, 52.5, 55, 60, 65, 70],
+    dtype=np.float64,
+)
+
+
+def _v2_angles() -> np.ndarray:
+    # 26 distinct v2 angles, each repeated 60 times (20 apertures × 3 wavelengths),
+    # mirroring the real 1560-case dataset's per-angle grouping.
+    return np.repeat(_V2_ANGLE_BASE, 60)
+
+
+def _v2_case_ids() -> np.ndarray:
+    return np.arange(len(_v2_angles()), dtype=np.int64)
+
+
 def test_high_incident_angles_held_out_into_test():
     case_ids = _case_ids()
     angles = _angles()
@@ -304,3 +322,83 @@ def test_splits_module_does_not_import_meep_backend():
 
     meep_imports = [name for name in imports if "meep" in name.lower()]
     assert not meep_imports, f"splits imports meep backend: {meep_imports}"
+
+
+# --- issue #27: 加密 v2 网格的 parameter-held-out 切分 ---
+
+
+def test_v2_denser_grid_holds_out_only_60_65_70_into_test():
+    """加密 v2 网格仍按 test_incident_angle_min_deg=60 切分：test 恰为
+    {60,65,70}（与 v1 逐 case 相同），train/validation 全部 <60°。"""
+    case_ids = _v2_case_ids()
+    angles = _v2_angles()
+
+    split = build_parameter_held_out_split(
+        case_ids=case_ids,
+        incident_angle_deg=angles,
+        test_incident_angle_min_deg=60.0,
+        validation_fraction=0.1,
+        seed=42,
+    )
+
+    # Test = exactly the {60, 65, 70} cases (3 angles × 60 repeats = 180).
+    test_angles = sorted({angles[i] for i in split.test.tolist()})
+    assert test_angles == [60.0, 65.0, 70.0]
+    assert len(split.test) == 3 * 60
+
+    # Everything held in (train + validation) is strictly below the threshold.
+    held_in_ids = set(split.train.tolist()) | set(split.validation.tolist())
+    held_in_angles = sorted({angles[i] for i in held_in_ids})
+    assert all(a < 60.0 for a in held_in_angles)
+    # The held-in angles are exactly the 23 densified <60° angles (0–55° step 2.5°).
+    assert held_in_angles == [float(a) for a in _V2_ANGLE_BASE[_V2_ANGLE_BASE < 60.0]]
+
+
+def test_v2_denser_grid_preserves_55_to_60_extrapolation_span():
+    """55° 留在训练侧、60° 留在 test，5° 外推跨度与 A/B（v1）一致。"""
+    case_ids = _v2_case_ids()
+    angles = _v2_angles()
+
+    split = build_parameter_held_out_split(
+        case_ids=case_ids,
+        incident_angle_deg=angles,
+        test_incident_angle_min_deg=60.0,
+        validation_fraction=0.1,
+        seed=42,
+    )
+
+    test_set = set(split.test.tolist())
+    held_in_ids = set(split.train.tolist()) | set(split.validation.tolist())
+
+    # The 55° cases are all held in (train or validation), never test.
+    angle_55_ids = {int(cid) for cid in case_ids[angles == 55.0].tolist()}
+    assert angle_55_ids.issubset(held_in_ids)
+    assert angle_55_ids.isdisjoint(test_set)
+    # The 60° cases are all test.
+    angle_60_ids = {int(cid) for cid in case_ids[angles == 60.0].tolist()}
+    assert angle_60_ids == angle_60_ids & test_set
+
+
+def test_v2_denser_grid_split_is_disjoint_and_complete():
+    case_ids = _v2_case_ids()
+    angles = _v2_angles()
+
+    split = build_parameter_held_out_split(
+        case_ids=case_ids,
+        incident_angle_deg=angles,
+        test_incident_angle_min_deg=60.0,
+        validation_fraction=0.1,
+        seed=42,
+    )
+
+    train_set = set(split.train.tolist())
+    val_set = set(split.validation.tolist())
+    test_set = set(split.test.tolist())
+
+    assert train_set.isdisjoint(val_set)
+    assert train_set.isdisjoint(test_set)
+    assert val_set.isdisjoint(test_set)
+    assert train_set | val_set | test_set == set(case_ids.tolist())
+    # 1560 cases partition: 180 test (3 angles × 60) + 1380 held in (23 × 60).
+    assert len(test_set) == 180
+    assert len(train_set) + len(val_set) == 1380

@@ -1,0 +1,30 @@
+# configs/lens_sweep_v2.yaml
+#
+# 巩固 primary baseline 用的加密 incident-angle 数据集（issue #27 / ADR-0016）。
+# 与 lens_sweep_v1.yaml 的唯一差异：incident_angle_deg 用显式 values 列表加密为
+# 0–55° step 2.5°（23 个训练角度）+ {60,65,70}°（3 个 test 角度），共 26 个角度；
+# 口径 / 波长 / 介电常数 sweep 与 v1 完全一致。test 角度与 v1 逐 case 相同
+# （仅 <60° 加密），保留 55->60° 的 5° 外推跨度，使 test 指标可与 A/B（issue #26）
+# 的 0.376 直接对照。v1 保留以保 A/B 可复现；v2 作为新文件产出。
+base_config: configs/fdtd_lens.yaml
+
+dataset:
+  name: lens_sweep_v2
+  output: data/lens_sweep_v2.h5
+
+sweep:
+  lens.aperture_um:
+    uniform:
+      min: 3.0
+      max: 4.2
+      count: 20
+      seed: 42
+
+  source.wavelength_um:
+    values: [0.95, 1.25, 1.55]
+
+  source.incident_angle_deg:
+    values: [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30, 32.5, 35, 37.5, 40, 42.5, 45, 47.5, 50, 52.5, 55, 60, 65, 70]
+
+  materials.epsilon_lens:
+    values: [2.4964]

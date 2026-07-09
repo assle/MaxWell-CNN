@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import random
+from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
@@ -38,6 +39,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         description="Train a U-Net surrogate on a fixed-shape FDTD dataset."
     )
     parser.add_argument("--config", type=Path, required=True, help="Path to training YAML.")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Override training.seed (model init/data-shuffle seed). split.seed is never changed, so the train/val/test case partition stays fixed across seeds.",
+    )
     return parser.parse_args(argv)
 
 
@@ -94,6 +101,13 @@ def _materialize_split(
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     config = load_train_config(args.config)
+    if args.seed is not None:
+        # Only the model-init/data-shuffle seed is overridden; split.seed stays
+        # fixed so the train/val/test case partition is identical across seeds
+        # (issue #27: 3-seed consolidation measures model variance, not split variance).
+        config = replace(
+            config, training=replace(config.training, seed=args.seed)
+        )
     run_training(config, source_path=args.config)
 
 
