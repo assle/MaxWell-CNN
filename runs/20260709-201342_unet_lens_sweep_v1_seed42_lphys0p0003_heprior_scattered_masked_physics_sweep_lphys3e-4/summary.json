@@ -1,0 +1,122 @@
+{
+  "best_validation": {
+    "epoch": 20,
+    "test": {
+      "data_loss": 0.3352044788391694,
+      "full_domain_physics_residual": 2.392442226409912,
+      "masked_pred_residual": 1.3433291912078857,
+      "masked_target_residual": 0.9532237648963928,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.647343635559082,
+          "mean": 0.3863547518849373,
+          "median": 0.373273104429245,
+          "p90": 0.6428908109664917
+        },
+        "ez_real": {
+          "max": 0.6478785276412964,
+          "mean": 0.38944514509704375,
+          "median": 0.3491104990243912,
+          "p90": 0.641528981924057
+        },
+        "hx_imag": {
+          "max": 0.6547960042953491,
+          "mean": 0.35994395547442964,
+          "median": 0.31155209243297577,
+          "p90": 0.6510122239589691
+        },
+        "hx_real": {
+          "max": 0.6478463411331177,
+          "mean": 0.3633258243401845,
+          "median": 0.31836816668510437,
+          "p90": 0.6456229448318481
+        },
+        "hy_imag": {
+          "max": 0.6978980302810669,
+          "mean": 0.5500198615921869,
+          "median": 0.5797084271907806,
+          "p90": 0.6845642983913421
+        },
+        "hy_real": {
+          "max": 0.6821026802062988,
+          "mean": 0.5330998642577065,
+          "median": 0.5791764855384827,
+          "p90": 0.6740827560424805
+        }
+      },
+      "physics_loss": 1.3560589500095532,
+      "physics_residual": 2.392442226409912,
+      "relative_field_error": 0.3715391755104065,
+      "relative_field_error_max": 0.6518957018852234,
+      "relative_field_error_mean": 0.3986409425735474,
+      "relative_field_error_median": 0.3715391755104065,
+      "relative_field_error_p90": 0.6470395445823669,
+      "supervised_field_error": 0.12065514922142029,
+      "total_loss": 0.3356112960887992
+    },
+    "validation_relative_field_error_median": 0.17719155550003052
+  },
+  "device": "cuda",
+  "epochs": 20,
+  "final": {
+    "epoch": 20,
+    "test": {
+      "data_loss": 0.3352044788391694,
+      "full_domain_physics_residual": 2.392442226409912,
+      "masked_pred_residual": 1.3433291912078857,
+      "masked_target_residual": 0.9532237648963928,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.647343635559082,
+          "mean": 0.3863547518849373,
+          "median": 0.373273104429245,
+          "p90": 0.6428908109664917
+        },
+        "ez_real": {
+          "max": 0.6478785276412964,
+          "mean": 0.38944514509704375,
+          "median": 0.3491104990243912,
+          "p90": 0.641528981924057
+        },
+        "hx_imag": {
+          "max": 0.6547960042953491,
+          "mean": 0.35994395547442964,
+          "median": 0.31155209243297577,
+          "p90": 0.6510122239589691
+        },
+        "hx_real": {
+          "max": 0.6478463411331177,
+          "mean": 0.3633258243401845,
+          "median": 0.31836816668510437,
+          "p90": 0.6456229448318481
+        },
+        "hy_imag": {
+          "max": 0.6978980302810669,
+          "mean": 0.5500198615921869,
+          "median": 0.5797084271907806,
+          "p90": 0.6845642983913421
+        },
+        "hy_real": {
+          "max": 0.6821026802062988,
+          "mean": 0.5330998642577065,
+          "median": 0.5791764855384827,
+          "p90": 0.6740827560424805
+        }
+      },
+      "physics_loss": 1.3560589500095532,
+      "physics_residual": 2.392442226409912,
+      "relative_field_error": 0.3715391755104065,
+      "relative_field_error_max": 0.6518957018852234,
+      "relative_field_error_mean": 0.3986409425735474,
+      "relative_field_error_median": 0.3715391755104065,
+      "relative_field_error_p90": 0.6470395445823669,
+      "supervised_field_error": 0.12065514922142029,
+      "total_loss": 0.3356112960887992
+    }
+  },
+  "lambda_data": 1.0,
+  "lambda_physics": 0.0003,
+  "test_cases": 180,
+  "train_cases": 648,
+  "validation_cases": 72
+}
