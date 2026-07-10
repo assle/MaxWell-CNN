@@ -11,7 +11,7 @@ from maxwell_train.config import (
     SUPPORTED_PHYSICS_LOSSES,
 )
 
-TRAIN_CONFIG = Path("configs/train_unet_heprior_lphys_0.yaml")
+TRAIN_CONFIG = Path("configs/archive/train_unet_heprior_lphys_0.yaml")
 
 
 def test_loads_current_recommended_train_config():
@@ -768,12 +768,12 @@ def test_masked_residual_metrics_config_can_enable_clean_interior_metrics(tmp_pa
 
 
 def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
-    baseline = load_train_config("configs/train_unet_heprior_lphys_0.yaml")
+    baseline = load_train_config("configs/archive/train_unet_heprior_lphys_0.yaml")
 
     expected = {
-        "configs/train_unet_heprior_lmasked_1e-4.yaml": (1.0e-4, "lphys1e-4"),
-        "configs/train_unet_heprior_lmasked_3e-4.yaml": (3.0e-4, "lphys3e-4"),
-        "configs/train_unet_heprior_lmasked_1e-3.yaml": (1.0e-3, "lphys1e-3"),
+        "configs/archive/train_unet_heprior_lmasked_1e-4.yaml": (1.0e-4, "lphys1e-4"),
+        "configs/archive/train_unet_heprior_lmasked_3e-4.yaml": (3.0e-4, "lphys3e-4"),
+        "configs/archive/train_unet_heprior_lmasked_1e-3.yaml": (1.0e-3, "lphys1e-3"),
     }
 
     for path, (lambda_physics, label_token) in expected.items():
@@ -799,12 +799,12 @@ def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
 
 def test_heprior_maskmetrics_configs_only_enable_masked_residual_reporting():
     expected = {
-        "configs/train_unet_heprior_lphys_0_maskmetrics.yaml": (
-            "configs/train_unet_heprior_lphys_0.yaml",
+        "configs/archive/train_unet_heprior_lphys_0_maskmetrics.yaml": (
+            "configs/archive/train_unet_heprior_lphys_0.yaml",
             "heprior_supervised_baseline_lphys0_maskmetrics",
         ),
-        "configs/train_unet_heprior_lphys_1e-5_maskmetrics.yaml": (
-            "configs/train_unet_heprior_lphys_1e-5.yaml",
+        "configs/archive/train_unet_heprior_lphys_1e-5_maskmetrics.yaml": (
+            "configs/archive/train_unet_heprior_lphys_1e-5.yaml",
             "heprior_physics_sweep_lphys1e-5_maskmetrics",
         ),
     }
@@ -1033,7 +1033,7 @@ def test_primary_baseline_v2_100ep_coslrsched_config_contract():
         "configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml"
     )
     v2 = load_train_config(
-        "configs/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
     )
 
     # Data / split / inputs / model / loss / prediction_target unchanged.

@@ -610,7 +610,7 @@ def test_primary_baseline_v2_config_contract():
     masked curl λ=1e-4、40 epoch；相对 v1 primary baseline 只动数据集版本与 epoch 数，
     切分 / 输入 / 模型 / 损失契约不变（split.seed=42、test≥60°）。"""
     config = load_train_config(
-        "configs/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
     )
 
     assert config.dataset.path == "data/lens_sweep_v2.h5"
@@ -626,7 +626,7 @@ def test_primary_baseline_v2_config_contract():
 
     # Only dataset path + epochs + run_label differ from the v1 primary baseline.
     v1 = load_train_config(
-        "configs/train_unet_heprior_scattered_lmasked_1e-4.yaml"
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4.yaml"
     )
     assert config.inputs == v1.inputs
     assert config.model == v1.model
