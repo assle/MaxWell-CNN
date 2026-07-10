@@ -109,8 +109,12 @@ _Avoid_: TM, transverse magnetic mode
 _Avoid_: Scattered field, incident-subtracted field, snapshot, raw time series
 
 **Scattered-field prediction target**:
-训练侧把替代模型预测目标从总场改为散射场（导出总场减去按复标量 beta 标定到 FDTD 实际尺度的解析入射场先验，而非单位振幅先验本身）；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 标定入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突（ADR-0015）。beta 标定是因为 FDTD 线源驱动入射波的幅度/相位与解析先验不一致。
+训练侧把替代模型预测目标从总场改为散射场（导出总场减去按 incident field calibration 标定的入射场先验）；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 标定入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突（ADR-0015）。
 _Avoid_: Total-field prediction target, learned incident wave, raw prior subtraction (beta=1)
+
+**Incident field calibration (β)**:
+把解析入射场先验按复标量 β 标定到该 case FDTD 实际尺度的操作，使 scattered = total − β·prior；β 由该 case 全场三分量最小二乘 total ≈ β·prior 拟合，因 FDTD 线源驱动入射波的幅度/相位与解析单位先验不一致（故 β=1 的原始相减有害）。
+_Avoid_: Unit-amplitude prior subtraction, raw prior subtraction (beta=1)
 
 **Field channel**:
 由物理场分量拆出的一个实值导出通道，例如 `Hx`、`Hy` 或 `Ez` 的实部或虚部。
@@ -171,6 +175,10 @@ _Avoid_: Supervised baseline, data-only model, residual-only model
 **Final model candidate**:
 满足物理信息训练条件的最终候选替代模型；它的相对场误差应有竞争力，物理残差不能明显差于监督基线。
 _Avoid_: Supervised baseline winner, lowest-median-only model, data-only final model
+
+**Primary baseline**:
+被指定为后续替代模型改进对比基准的参考 physics-informed surrogate 实例（具体实例见 ADR-0016）；区别于 supervised baseline（纯监督对照模型类型），它是被选定的参照点，会随阶段推进重新指定。
+_Avoid_: Supervised baseline, baseline model, best run
 
 **Training-side channel standardization**:
 训练侧按整份数据集的统计量对每个导出场通道做可逆标准化，HDF5 中的场值仍保持原始 FDTD 尺度。
