@@ -22,3 +22,14 @@ A/B 实验（issue #26 / `docs/reports/2026-07-09-scattered-target-masked-physic
   对照 A/B（v1 seed42 scattered 1e-4，20ep）：test median 0.376、mean 0.374、p90 0.553、best_ep 17。详见 `docs/reports/2026-07-10-scattered-masked-1e-4-v2-3seed-consolidation.md`。
 - **结论：外推优势未跨 seed 确认稳健**。① 跨 seed test median 0.406±0.043 略劣于 A/B 单 seed 0.376（seed42 单点 0.373 持平，但 seed43 0.454 恶化、跨 seed 方差大）；② 尾部 p90 0.771±0.218 远差于 A/B 0.553，seed42/43 的 p90 达 0.81–0.97（个别 case 近失效），外推稳健性核心不达标；③ 收敛不足：best_ep=[38,40,40]，2/3 seed 的 best 卡在末轮 40（issue #27 user story 13 收敛判据未满足），40 epoch 不够；④ v2 加密角度改善了内插（val median 0.164→0.075–0.103）但未带来 ≥60° 外推收益（test mean/p90 反而恶化）--内插改善未转化为外推。
 - **决定状态：维持 primary baseline 指定**（仍是 A/B 单 seed 全局最优配置，无更优替代；seed42 v2 单点 0.373 与 A/B 持平），但**稳健性未确认**。后续须：加 epoch（如 80–120）或加 LR schedule（cosine decay）使外推稳定收敛；调查 p90 尾部失效 case（角度/口径归因）；达标后再确认。issue #27 成功标准（确认稳健 + 收敛）未达成，暂不关闭。
+
+## issue #28 进展（2026-07-10，训练侧加 epoch + LR schedule + p90 诊断）
+
+issue #28 解除 #27 的恒定-lr 约束，从训练侧让外推稳定收敛、并定位尾部失效归因。代码、配置、测试与 p90 诊断已完成；3-seed 重跑（100 epoch + cosine）进行中，达标后回填确认。
+
+- **代码（已完成）**：`TrainingConfig` 增可选 `lr_schedule`（none|cosine）+ `lr_schedule_min_lr`，默认 none = 恒定 lr（向后兼容，A/B 复现不变）；`train.py` 配置 cosine 时构造 `CosineAnnealingLR`（T_max=epochs、eta_min=min_lr），每 epoch 末 step()，指标行记录 per-epoch `learning_rate`，summary 记录 `lr_schedule`/`final_learning_rate`。新增 `load_standardizer_from_checkpoint` 与离线诊断脚本 `diagnose_test_tail.py`。
+- **配置（已完成）**：`configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml`（v2 + 100 epoch + cosine lr 0.001→1e-5，相对 v2 只动 epoch + schedule + run_label；数据/切分/目标/物理不变）。
+- **测试（已完成）**：config 解析/向后兼容/校验、scheduler 生效（lr 下降 vs 恒定）、summary 字段、诊断脚本 per-case rfe CSV + rfe 中位数与 summary test median 一致性（244 项训练侧测试通过）。
+- **p90 尾部诊断（已完成，seed42/43）**：详见 `docs/reports/2026-07-10-p90-tail-diagnosis.md`。结论：两个 seed 的 top-10% 最差 case **全部为 70°**（无例外）；60° p90 稳定 0.32（无失效）、65° p90 0.47–0.55、70° p90 0.81–0.97（严重尾部失效）。归因为 **70° 大角度外推失效**，非系统性模型容量/正则问题；口径/波长无系统性归因。若 100ep+cosine 重跑后 70° p90 仍居高，需考虑数据/β 标定侧修复（另一 issue）。
+- **3-seed 重跑（进行中）**：用新配置在 v2 上跑 seed 42/43/44（100 epoch + cosine），重判收敛（best_ep < 100）与稳健性（test median 不显著劣于 A/B 0.376、p90 较 #27 0.771±0.218 收窄）。达标后回填本 ADR「已确认」并关闭 #27；未达标则记录并考虑下一轮。
+- **决定状态：维持 primary baseline 指定，稳健性待 3-seed 重跑确认。**
