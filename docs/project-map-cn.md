@@ -10,9 +10,9 @@
 
 ```text
 FDTD 数据生成线:
-configs/lens_sweep_v1.yaml
+configs/lens_sweep_v2.yaml (当前; v1 为历史)
   -> maxwell_fdtd.generate_batch
-  -> data/lens_sweep_v1.h5
+  -> data/lens_sweep_v2.h5
 
 模型训练线:
 configs/train_unet_*.yaml
@@ -28,8 +28,8 @@ configs/train_unet_*.yaml
 configs/fdtd_lens.yaml
   单个 simulation case 的基础配置
 
-configs/lens_sweep_v1.yaml
-  参数扫描配置，决定生成多少个 simulation case
+configs/lens_sweep_v2.yaml
+  当前参数扫描配置（v2 加密角度，1560 例）；configs/lens_sweep_v1.yaml 为历史
 
 src/maxwell_fdtd/config.py
   读取并校验单个 FDTD 配置
@@ -41,7 +41,7 @@ src/maxwell_fdtd/lens.py
   计算双凸透镜几何和 epsilon mask
 
 src/maxwell_fdtd/monitor.py
-  决定导出哪块空间区域；当前 lens_sweep_v1 用 full_domain
+  决定导出哪块空间区域；lens_sweep_v1/v2 均用 full_domain
 
 src/maxwell_fdtd/meep_backend.py
   调 Meep 运行 FDTD，并提取 epsilon 和 Hx/Hy/Ez 字段
@@ -56,7 +56,7 @@ src/maxwell_fdtd/generate_batch.py
 当前数据集：
 
 ```text
-data/lens_sweep_v1.h5
+data/lens_sweep_v2.h5 (当前; v1 为历史)
 ```
 
 它包含：
@@ -121,7 +121,7 @@ src/maxwell_train/train.py
 
 ```text
 1. 读取训练 YAML
-2. 打开 data/lens_sweep_v1.h5
+2. 打开 data/lens_sweep_v2.h5（当前）
 3. 按 incident_angle 做 parameter-held-out split
 4. 构造输入通道 X
 5. 读取目标场 y = fields
@@ -163,6 +163,12 @@ Supervised baseline
 
 Physics-informed surrogate model
   数据误差 + 物理残差训练：L = L_data + lambda * L_physics
+
+Primary baseline
+  被指定为后续对比基准的参考 physics-informed surrogate 实例（ADR-0016）
+
+Scattered-field prediction target
+  模型预测散射场（总场 − β 标定入射先验）；评估仍在重构总场上算
 
 Relative field error
   预测场和 FDTD 真值的相对误差；这是主指标
@@ -282,40 +288,33 @@ configs/archive/train_unet_heprior_lphys_1e-3.yaml
 incident H/E prior 的收益明显大于继续细调 full-domain lambda_physics。
 ```
 
-### C. 散射场预测目标 + masked 物理损失（ADR-0014 / ADR-0015，待重生成数据后训练）
+### C. 散射场预测目标 + masked 物理损失（ADR-0014 / ADR-0015）- 当前主线
 
-角度相位坡度修正后的新实验组。预测目标改为散射场（总场 − β 标定入射场先验）：
+角度相位坡度修正后的实验组。预测目标改为散射场（总场 − incident field calibration 标定的入射场先验）：
 监督损失与标准化在散射场、评估指标与物理残差在重构总场（散射 + 标定入射）。
-所有配置设 `prediction_target: scattered`。β 标定是因为 FDTD 入射波幅度/相位与
-解析单位先验不一致（见 `docs/reports/2026-07-09-angle-fix-convergence-and-scattered-calibration.md`）。
+所有配置设 `prediction_target: scattered`。
 
-代表配置：
+数据已从 v1（12 训练角度、step 5°）加密到 v2（23 训练角度、0–55° step 2.5° + test {60,65,70}°，1560 例），
+见 `configs/lens_sweep_v2.yaml` / `data/lens_sweep_v2.h5`。
 
-```text
-configs/archive/train_unet_heprior_scattered_lphys_0.yaml        # 散射场 + 纯监督（A/B 对照 B 组 lphys_0）
-configs/archive/train_unet_heprior_scattered_lmasked_1e-4.yaml   # 散射场 + masked 物理
-configs/archive/train_unet_heprior_scattered_lmasked_3e-4.yaml
-configs/archive/train_unet_heprior_scattered_lmasked_1e-3.yaml
-```
-
-这些实验回答的是：
+**当前 primary baseline**（ADR-0016，阶段末指定）：
 
 ```text
-散射场目标（vs 总场目标）是否提升监督与 masked-physics 模型的角度外推？
+configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml
+  scattered + masked Maxwell curl、λ=1e-4，v2 数据，100 epoch + cosine LR
 ```
 
-前置条件：
+诚实外推水平（3-seed）：test median ~0.42、p90 ~0.65。A/B 单 seed 的 0.376/0.553 经 3-seed 证实为偏优采样、不可复现。
+其余 C 组扫描配置（λ=1e-3/3e-4、v1、40ep 等）已归档至 `configs/archive/`。
 
-```text
-先用相位坡度修正后的 amp_func 重生成 data/lens_sweep_v1.h5（sim_time=200 已验证足够）。
-```
+这一组回答的是：散射场目标（vs 总场目标）是否提升角度外推？结论见下「当前结论」。
 
 ## 当前 runs 怎么看
 
 每个目录：
 
 ```text
-runs/<timestamp>_unet_lens_sweep_v1_seed42_lphys<value>_<label>/
+runs/<timestamp>_unet_lens_sweep_v{1,2}_seed<seed>_lphys<value>_<label>/
 ```
 
 重要文件：
@@ -351,58 +350,56 @@ checkpoints/final.pt
 
 ## 当前结论
 
-到目前为止，项目不应该继续把主要精力放在细扫 full-domain `lambda_physics`。
+primary baseline 已指定（ADR-0016）：scattered-field prediction target + masked Maxwell curl、λ=1e-4
+（`configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml`）。
+诚实外推水平（3-seed）：test median ~0.42 / p90 ~0.65。
 
-原因：
-
-```text
-1. H/E incident prior 已经显著改善 field error。
-2. full-domain lambda_physics 继续调，收益变小。
-3. full-domain physics residual 可能混入 source、边界、材料界面噪声。
-```
-
-代表性 masked residual 消融结果已经归档到：
+训练侧调参（epoch / LR schedule / 数据加密）已达收益上限（#27、#28 已关闭）：
 
 ```text
-docs/reports/2026-07-08-masked-residual-ablation.md
+1. 加密角度改善了内插（val median 0.164->0.075），未转化为 ≥60° 外推。
+2. 加 epoch + cosine LR 稳定了尾部（p90 0.771->0.648），但 median 未改善、收敛仍卡末轮（best_ep=[95,99,100]）。
+3. p90 诊断定位：top-10% 最差 case 跨 seed 全为 70° 大角度外推极限（60° p90 稳定 0.32、70° 0.81–0.97）。
 ```
 
-当前推荐的 physics-informed 折中候选是 `masked_curl 3e-4`：它的 `relative_field_error_median` 仍有竞争力，同时 `relative_field_error_p90` 和 `masked_pred_residual` 在代表性对比中最好。
+masked vs full-domain physics loss 之争已结案：masked 胜出并成为 baseline 物理损失。
+代表性消融与 3-seed 巩固结果归档于 `docs/reports/`（2026-07-08 ~ 2026-07-10）。
+继续在训练侧扫 lambda / epoch / schedule 不再产生收益。
 
 ## 下一阶段的清晰问题
 
-下一阶段不是“再找一个更好的 lambda”。
-
-下一阶段要回答的是：
+full-domain vs masked physics loss 已结案（masked 胜出，ADR-0016）。下一阶段要回答的是：
 
 ```text
-如果把 physics residual 限制在更干净的 clean-interior 区域，
-它能不能成为比 full-domain residual 更有用的物理约束？
+70° 大角度外推失效的根因在数据/标定侧还是模型侧？
 ```
 
-最小实验对照：
+两个方向（另开 issue）：
 
 ```text
-A. supervised-only
-   L = L_data
+A. 数据/标定侧：70° β 标定修正（ADR-0015 可选第三步）。
+   当前 β 从全场拟合，大角度处入射波非理想平面波，标定可能失准。
 
-B. full-domain physics-informed
-   L = L_data + lambda_full * L_full_domain_physics
-
-C. masked physics-informed
-   L = L_data + lambda_masked * L_masked_physics
+B. 模型侧：容量 / 正则。
+   55°->70° 跨 15° 是训练域最远外推点，可能需要更强外推能力或正则。
 ```
 
-但注意：
+注意：
 
 ```text
-best_validation.pt 仍然按 validation.relative_field_error_median 选。
-masked residual 暂时不要变成模型选择指标。
+best_validation.pt 仍按 validation.relative_field_error_median 选。
+外推指标（≥60° test）是主判据，内插指标只作收敛参考。
 ```
 
 ## 现在该停下来的东西
 
-暂时不要继续增加：
+暂时不要继续：
+
+```text
+在训练侧扫 lambda_physics / 加 epoch / 换 LR schedule
+```
+
+这三条已在 #27/#28 验证达收益上限，继续做不产生新信息。也不要继续增加：
 
 ```text
 新的英文指标
@@ -416,6 +413,5 @@ masked residual 暂时不要变成模型选择指标。
 先把项目收敛到这个问题：
 
 ```text
-full-domain physics loss vs masked physics loss，
-谁更适合作为下一阶段的物理约束？
+70° 外推失效是 β 标定问题（数据侧）还是容量/正则问题（模型侧）？
 ```
