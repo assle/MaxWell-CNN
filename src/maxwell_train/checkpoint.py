@@ -77,3 +77,13 @@ def load_model_from_checkpoint(
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
     return model
+
+
+def load_standardizer_from_checkpoint(path: Path) -> FieldChannelStandardizer:
+    """从已保存 checkpoint 重建场通道 standardizer。
+
+    用于离线诊断脚本（issue #28 p90 尾部诊断）：加载 best_validation.pt 的
+    standardizer 而无需在 train split 上重新拟合，保证与训练时完全一致。
+    """
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    return FieldChannelStandardizer.from_dict(checkpoint["standardizer"])

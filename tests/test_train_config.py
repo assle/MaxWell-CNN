@@ -11,7 +11,7 @@ from maxwell_train.config import (
     SUPPORTED_PHYSICS_LOSSES,
 )
 
-TRAIN_CONFIG = Path("configs/train_unet_heprior_lphys_0.yaml")
+TRAIN_CONFIG = Path("configs/archive/train_unet_heprior_lphys_0.yaml")
 
 
 def test_loads_current_recommended_train_config():
@@ -768,12 +768,12 @@ def test_masked_residual_metrics_config_can_enable_clean_interior_metrics(tmp_pa
 
 
 def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
-    baseline = load_train_config("configs/train_unet_heprior_lphys_0.yaml")
+    baseline = load_train_config("configs/archive/train_unet_heprior_lphys_0.yaml")
 
     expected = {
-        "configs/train_unet_heprior_lmasked_1e-4.yaml": (1.0e-4, "lphys1e-4"),
-        "configs/train_unet_heprior_lmasked_3e-4.yaml": (3.0e-4, "lphys3e-4"),
-        "configs/train_unet_heprior_lmasked_1e-3.yaml": (1.0e-3, "lphys1e-3"),
+        "configs/archive/train_unet_heprior_lmasked_1e-4.yaml": (1.0e-4, "lphys1e-4"),
+        "configs/archive/train_unet_heprior_lmasked_3e-4.yaml": (3.0e-4, "lphys3e-4"),
+        "configs/archive/train_unet_heprior_lmasked_1e-3.yaml": (1.0e-3, "lphys1e-3"),
     }
 
     for path, (lambda_physics, label_token) in expected.items():
@@ -799,12 +799,12 @@ def test_heprior_masked_loss_ablation_configs_match_baseline_contract():
 
 def test_heprior_maskmetrics_configs_only_enable_masked_residual_reporting():
     expected = {
-        "configs/train_unet_heprior_lphys_0_maskmetrics.yaml": (
-            "configs/train_unet_heprior_lphys_0.yaml",
+        "configs/archive/train_unet_heprior_lphys_0_maskmetrics.yaml": (
+            "configs/archive/train_unet_heprior_lphys_0.yaml",
             "heprior_supervised_baseline_lphys0_maskmetrics",
         ),
-        "configs/train_unet_heprior_lphys_1e-5_maskmetrics.yaml": (
-            "configs/train_unet_heprior_lphys_1e-5.yaml",
+        "configs/archive/train_unet_heprior_lphys_1e-5_maskmetrics.yaml": (
+            "configs/archive/train_unet_heprior_lphys_1e-5.yaml",
             "heprior_physics_sweep_lphys1e-5_maskmetrics",
         ),
     }
@@ -848,3 +848,212 @@ def test_train_config_does_not_import_meep_backend():
 
     meep_imports = [name for name in imports if "meep" in name.lower()]
     assert not meep_imports, f"train config imports meep backend: {meep_imports}"
+
+
+# --- issue #28: LR schedule config ---
+
+
+def test_lr_schedule_defaults_to_none_for_backward_compatibility():
+    """issue #28: 配置无 lr_schedule 字段时默认 none = 恒定 lr（向后兼容，A/B 复现不变）。"""
+    config = load_train_config(TRAIN_CONFIG)
+
+    assert config.training.lr_schedule == "none"
+    assert config.training.lr_schedule_min_lr == 0.0
+
+
+def test_cosine_lr_schedule_parsed_from_yaml(tmp_path: Path):
+    """issue #28: lr_schedule: cosine + lr_schedule_min_lr 正确解析。"""
+    config_yaml = tmp_path / "cosine.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 100
+              seed: 42
+              lr_schedule: cosine
+              lr_schedule_min_lr: 1.0e-5
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_train_config(config_yaml)
+
+    assert config.training.lr_schedule == "cosine"
+    assert config.training.lr_schedule_min_lr == pytest.approx(1.0e-5)
+
+
+def test_rejects_unsupported_lr_schedule(tmp_path: Path):
+    config_yaml = tmp_path / "bad_schedule.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 100
+              seed: 42
+              lr_schedule: step
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported lr_schedule"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_negative_min_lr_for_cosine(tmp_path: Path):
+    config_yaml = tmp_path / "neg_min_lr.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 100
+              seed: 42
+              lr_schedule: cosine
+              lr_schedule_min_lr: -1.0e-5
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="lr_schedule_min_lr must be non-negative"):
+        load_train_config(config_yaml)
+
+
+def test_rejects_min_lr_ge_learning_rate_for_cosine(tmp_path: Path):
+    config_yaml = tmp_path / "min_lr_too_high.yaml"
+    config_yaml.write_text(
+        dedent(
+            """
+            dataset:
+              path: data/lens_sweep_v1.h5
+            split:
+              strategy: parameter_held_out
+              test_incident_angle_min_deg: 60.0
+              validation_fraction: 0.1
+              seed: 42
+            inputs:
+              channels:
+                - epsilon
+            model:
+              name: unet
+              in_channels: 1
+              out_channels: 6
+              base_channels: 32
+              depth: 4
+            training:
+              batch_size: 8
+              learning_rate: 0.001
+              epochs: 100
+              seed: 42
+              lr_schedule: cosine
+              lr_schedule_min_lr: 0.001
+            loss:
+              lambda_data: 1.0
+            outputs:
+              run_root: runs
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="must be less than"):
+        load_train_config(config_yaml)
+
+
+def test_primary_baseline_v2_100ep_coslrsched_config_contract():
+    """issue #28: 100-epoch + cosine schedule config 相对 v2 baseline 只动 epoch + schedule + run_label。"""
+    config = load_train_config(
+        "configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml"
+    )
+    v2 = load_train_config(
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
+    )
+
+    # Data / split / inputs / model / loss / prediction_target unchanged.
+    assert config.dataset == v2.dataset
+    assert config.split == v2.split
+    assert config.inputs == v2.inputs
+    assert config.model == v2.model
+    assert config.loss == v2.loss
+    assert config.prediction_target == v2.prediction_target
+    assert config.training.batch_size == v2.training.batch_size
+    assert config.training.learning_rate == v2.training.learning_rate
+    assert config.training.seed == v2.training.seed
+
+    # The three deltas: epochs 40 -> 100, none -> cosine (+ min_lr), run_label.
+    assert config.training.epochs == 100
+    assert v2.training.epochs == 40
+    assert config.training.lr_schedule == "cosine"
+    assert v2.training.lr_schedule == "none"
+    assert config.training.lr_schedule_min_lr == pytest.approx(1.0e-5)
+    assert (
+        config.outputs.run_label
+        == "heprior_scattered_masked_physics_sweep_lphys1e-4_v2_100ep_coslrsched"
+    )

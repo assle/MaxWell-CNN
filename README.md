@@ -71,7 +71,7 @@ The first training CLI runs a U-Net supervised baseline by default (`lambda_phys
 When PyTorch can see CUDA, training automatically runs on the GPU; otherwise it falls back to CPU.
 
 ```bash
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lphys_0.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/archive/train_unet_heprior_lphys_0.yaml
 ```
 
 Each invocation is one **Training run**: it trains a U-Net surrogate on a fixed-shape FDTD dataset, records per-epoch metrics, selects a best checkpoint by validation relative field error, evaluates the held-out test split only after training, and writes everything to one unique, non-overwritten run directory (ADR-0006).
@@ -116,9 +116,9 @@ only change the physics loss family to `masked_curl` and choose a representative
 lambda from the current sweep scale:
 
 ```bash
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_1e-4.yaml
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_3e-4.yaml
-mamba run -n maxwell-train python -m maxwell_train.train --config configs/train_unet_heprior_lmasked_1e-3.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/archive/train_unet_heprior_lmasked_1e-4.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/archive/train_unet_heprior_lmasked_3e-4.yaml
+mamba run -n maxwell-train python -m maxwell_train.train --config configs/archive/train_unet_heprior_lmasked_1e-3.yaml
 ```
 
 For a short smoke/debug run before a long ablation, use one of those configs with

@@ -15,6 +15,7 @@ torch = pytest.importorskip("torch")  # skips when PyTorch is absent
 
 from maxwell_train import train as train_module  # noqa: E402
 from maxwell_train import evaluation as evaluation_module  # noqa: E402
+from maxwell_train.config import load_train_config  # noqa: E402
 
 FIELD_COMPONENT_ORDER = ("hx_real", "hx_imag", "hy_real", "hy_imag", "ez_real", "ez_imag")
 
@@ -73,6 +74,8 @@ def _write_tiny_config(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    lr_schedule: str | None = None,
+    lr_schedule_min_lr: float | None = None,
 ) -> None:
     loss_parts = [
         "lambda_data: 1.0",
@@ -102,6 +105,18 @@ def _write_tiny_config(
             """
         ).strip()
         metrics_block = "\nmetrics:\n" + textwrap_indent(metrics_lines, "  ") + "\n"
+    training_lines = [
+        "batch_size: 2",
+        "learning_rate: 0.001",
+        f"epochs: {epochs}",
+        "seed: 42",
+    ]
+    if lr_schedule is not None:
+        training_lines.append(f"lr_schedule: {lr_schedule}")
+    if lr_schedule_min_lr is not None:
+        training_lines.append(f"lr_schedule_min_lr: {lr_schedule_min_lr}")
+    training_block = "\n".join(training_lines)
+
     text = dedent(
         f"""
             dataset:
@@ -132,10 +147,7 @@ def _write_tiny_config(
               depth: 2
 
             training:
-              batch_size: 2
-              learning_rate: 0.001
-              epochs: {epochs}
-              seed: 42
+            __TRAINING_BLOCK__
 
             loss:
             __LOSS_BLOCK__
@@ -148,6 +160,7 @@ def _write_tiny_config(
               dataset_hash: false
             """
     )
+    text = text.replace("__TRAINING_BLOCK__", textwrap_indent(training_block, "  "))
     text = text.replace("__LOSS_BLOCK__", textwrap_indent(loss_lines, "  "))
     text = text.replace("__METRICS_BLOCK__", metrics_block.rstrip())
     path.write_text(text, encoding="utf-8")
@@ -200,6 +213,8 @@ def _run_training(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    lr_schedule: str | None = None,
+    lr_schedule_min_lr: float | None = None,
 ) -> Path:
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
@@ -216,6 +231,8 @@ def _run_training(
         plot=plot,
         masked_residual_metrics=masked_residual_metrics,
         prediction_target=prediction_target,
+        lr_schedule=lr_schedule,
+        lr_schedule_min_lr=lr_schedule_min_lr,
     )
 
     train_module.main(["--config", str(config_path)])
@@ -582,3 +599,177 @@ def test_train_module_does_not_import_meep_backend():
             imports.append(node.module)
     meep_imports = [name for name in imports if "meep" in name.lower()]
     assert not meep_imports, f"train imports meep backend: {meep_imports}"
+
+
+
+# --- issue #27: primary baseline v2 config + denser-angle 巩固 ---
+
+
+def test_primary_baseline_v2_config_contract():
+    """issue #27: primary baseline v2 config 指向加密数据集 v2、scattered 目标、
+    masked curl λ=1e-4、40 epoch；相对 v1 primary baseline 只动数据集版本与 epoch 数，
+    切分 / 输入 / 模型 / 损失契约不变（split.seed=42、test≥60°）。"""
+    config = load_train_config(
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml"
+    )
+
+    assert config.dataset.path == "data/lens_sweep_v2.h5"
+    assert config.prediction_target == "scattered"
+    assert config.training.epochs == 40
+    assert config.training.seed == 42
+    assert config.split.seed == 42
+    assert config.split.test_incident_angle_min_deg == 60.0
+    assert config.split.validation_fraction == 0.1
+    assert config.loss.lambda_physics == pytest.approx(1.0e-4)
+    assert config.loss.physics_loss == "masked_curl"
+    assert config.outputs.run_label == "heprior_scattered_masked_physics_sweep_lphys1e-4_v2"
+
+    # Only dataset path + epochs + run_label differ from the v1 primary baseline.
+    v1 = load_train_config(
+        "configs/archive/train_unet_heprior_scattered_lmasked_1e-4.yaml"
+    )
+    assert config.inputs == v1.inputs
+    assert config.model == v1.model
+    assert config.split == v1.split
+    assert config.loss == v1.loss
+    assert config.training.batch_size == v1.training.batch_size
+    assert config.training.learning_rate == v1.training.learning_rate
+    assert config.training.epochs == 40  # v1 is 20
+    assert v1.training.epochs == 20
+
+
+def test_primary_baseline_combo_scattered_masked_curl_tiny_run_produces_metrics(tmp_path):
+    """issue #27: primary baseline 的目标×物理组合（scattered + masked curl λ=1e-4）
+    以 1-epoch tiny run 产出 train/validation 指标行（评估在重构总场上算）。"""
+    run_dir = _run_training(
+        tmp_path,
+        prediction_target="scattered",
+        physics_loss="masked_curl",
+        lambda_physics=1.0e-4,
+        epochs=1,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    assert rows
+    train_rows = [r for r in rows if r["split"] == "train"]
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    assert len(train_rows) == 1
+    assert len(val_rows) == 1
+    for row in rows:
+        assert np.isfinite(row["total_loss"])
+        assert row["physics_loss"] >= 0.0
+        # relative_field_error is computed on the reconstructed total field.
+        assert row["relative_field_error_median"] is not None
+        assert np.isfinite(row["relative_field_error_median"])
+        # masked curl loss family reports masked residuals.
+        assert "masked_pred_residual" in row
+        assert "masked_target_residual" in row
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+
+
+def test_seed_override_changes_training_seed_not_split_seed(tmp_path, monkeypatch):
+    """issue #27: `--seed` 覆盖 training.seed（模型初始化 / 数据 shuffle），但绝不改
+    split.seed--跨 seed 的 train/val/test case 划分固定，测的是模型方差而非划分方差。"""
+    fixture = tmp_path / "tiny.h5"
+    _write_fixture(fixture, n_cases=8, ny=12, nx=16)
+    config_path = tmp_path / "tiny_train.yaml"
+    run_root = tmp_path / "runs"
+    _write_tiny_config(
+        config_path, dataset_path=str(fixture), run_root=str(run_root), epochs=1
+    )
+
+    captured: list = []
+
+    def capture(config, *, source_path=None):
+        captured.append(config)
+
+    monkeypatch.setattr(train_module, "run_training", capture)
+
+    train_module.main(["--config", str(config_path)])
+    train_module.main(["--config", str(config_path), "--seed", "99"])
+
+    assert len(captured) == 2
+    default_config, overridden_config = captured
+    # _write_tiny_config writes training.seed: 42 and split.seed: 42.
+    assert default_config.training.seed == 42
+    assert overridden_config.training.seed == 99
+    # split.seed is never touched by --seed: the case partition stays fixed.
+    assert overridden_config.split.seed == 42
+    assert overridden_config.split == default_config.split
+
+
+# --- issue #28: LR schedule ---
+
+
+def test_cosine_lr_schedule_decreases_learning_rate_across_epochs(tmp_path: Path):
+    """issue #28: cosine schedule 使学习率随 epoch 下降（每 epoch 末 step）。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    assert len(val_rows) == 2
+    lr_epoch1 = val_rows[0]["learning_rate"]
+    lr_epoch2 = val_rows[1]["learning_rate"]
+
+    assert lr_epoch1 == pytest.approx(0.001)
+    assert lr_epoch2 < lr_epoch1
+
+
+def test_no_lr_schedule_keeps_constant_learning_rate(tmp_path: Path):
+    """issue #28: 无 schedule（默认 none）= 恒定 lr（向后兼容，A/B 复现不变）。"""
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    assert len(val_rows) == 2
+    assert val_rows[0]["learning_rate"] == pytest.approx(0.001)
+    assert val_rows[1]["learning_rate"] == pytest.approx(0.001)
+
+
+def test_summary_records_cosine_schedule_and_final_learning_rate(tmp_path: Path):
+    """issue #28: summary.json 记录 lr_schedule 设置与末轮学习率（cosine 衰减到 min_lr）。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["lr_schedule"] == "cosine"
+    assert summary["lr_schedule_min_lr"] == pytest.approx(1.0e-5)
+    # After 2 cosine steps (T_max=2) lr decays to eta_min.
+    assert summary["final_learning_rate"] < 0.001
+    assert summary["final_learning_rate"] == pytest.approx(1.0e-5, abs=1e-6)
+
+
+def test_no_schedule_summary_records_none_and_constant_lr(tmp_path: Path):
+    """issue #28: 无 schedule 时 summary 记录 none 与恒定 lr。"""
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["lr_schedule"] == "none"
+    assert summary["lr_schedule_min_lr"] == 0.0
+    assert summary["final_learning_rate"] == pytest.approx(0.001)
+
+
+def test_metric_rows_record_learning_rate(tmp_path: Path):
+    """issue #28: 每个 epoch 的指标行记录本 epoch 训练用的 learning_rate。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert "learning_rate" in row
+        assert np.isfinite(row["learning_rate"])
+        assert row["learning_rate"] > 0

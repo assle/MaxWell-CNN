@@ -262,8 +262,8 @@ incident_hy_imag
 代表配置：
 
 ```text
-configs/train_unet_heprior_lphys_0.yaml
-configs/train_unet_heprior_lphys_1e-5.yaml
+configs/archive/train_unet_heprior_lphys_0.yaml
+configs/archive/train_unet_heprior_lphys_1e-5.yaml
 configs/archive/train_unet_heprior_lphys_3e-5.yaml
 configs/archive/train_unet_heprior_lphys_1e-4.yaml
 configs/archive/train_unet_heprior_lphys_3e-4.yaml
@@ -292,10 +292,10 @@ incident H/E prior 的收益明显大于继续细调 full-domain lambda_physics�
 代表配置：
 
 ```text
-configs/train_unet_heprior_scattered_lphys_0.yaml        # 散射场 + 纯监督（A/B 对照 B 组 lphys_0）
-configs/train_unet_heprior_scattered_lmasked_1e-4.yaml   # 散射场 + masked 物理
-configs/train_unet_heprior_scattered_lmasked_3e-4.yaml
-configs/train_unet_heprior_scattered_lmasked_1e-3.yaml
+configs/archive/train_unet_heprior_scattered_lphys_0.yaml        # 散射场 + 纯监督（A/B 对照 B 组 lphys_0）
+configs/archive/train_unet_heprior_scattered_lmasked_1e-4.yaml   # 散射场 + masked 物理
+configs/archive/train_unet_heprior_scattered_lmasked_3e-4.yaml
+configs/archive/train_unet_heprior_scattered_lmasked_1e-3.yaml
 ```
 
 这些实验回答的是：
