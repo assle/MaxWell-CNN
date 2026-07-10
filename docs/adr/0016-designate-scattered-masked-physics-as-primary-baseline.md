@@ -25,11 +25,22 @@ A/B 实验（issue #26 / `docs/reports/2026-07-09-scattered-target-masked-physic
 
 ## issue #28 进展（2026-07-10，训练侧加 epoch + LR schedule + p90 诊断）
 
-issue #28 解除 #27 的恒定-lr 约束，从训练侧让外推稳定收敛、并定位尾部失效归因。代码、配置、测试与 p90 诊断已完成；3-seed 重跑（100 epoch + cosine）进行中，达标后回填确认。
+issue #28 解除 #27 的恒定-lr 约束，从训练侧让外推稳定收敛、并定位尾部失效归因。代码、配置、测试、p90 诊断与 3-seed 重跑均已完成；结论为**部分成功、未达成功判据**（见下）。
 
 - **代码（已完成）**：`TrainingConfig` 增可选 `lr_schedule`（none|cosine）+ `lr_schedule_min_lr`，默认 none = 恒定 lr（向后兼容，A/B 复现不变）；`train.py` 配置 cosine 时构造 `CosineAnnealingLR`（T_max=epochs、eta_min=min_lr），每 epoch 末 step()，指标行记录 per-epoch `learning_rate`，summary 记录 `lr_schedule`/`final_learning_rate`。新增 `load_standardizer_from_checkpoint` 与离线诊断脚本 `diagnose_test_tail.py`。
 - **配置（已完成）**：`configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml`（v2 + 100 epoch + cosine lr 0.001→1e-5，相对 v2 只动 epoch + schedule + run_label；数据/切分/目标/物理不变）。
 - **测试（已完成）**：config 解析/向后兼容/校验、scheduler 生效（lr 下降 vs 恒定）、summary 字段、诊断脚本 per-case rfe CSV + rfe 中位数与 summary test median 一致性（244 项训练侧测试通过）。
 - **p90 尾部诊断（已完成，seed42/43）**：详见 `docs/reports/2026-07-10-p90-tail-diagnosis.md`。结论：两个 seed 的 top-10% 最差 case **全部为 70°**（无例外）；60° p90 稳定 0.32（无失效）、65° p90 0.47–0.55、70° p90 0.81–0.97（严重尾部失效）。归因为 **70° 大角度外推失效**，非系统性模型容量/正则问题；口径/波长无系统性归因。若 100ep+cosine 重跑后 70° p90 仍居高，需考虑数据/β 标定侧修复（另一 issue）。
-- **3-seed 重跑（进行中）**：用新配置在 v2 上跑 seed 42/43/44（100 epoch + cosine），重判收敛（best_ep < 100）与稳健性（test median 不显著劣于 A/B 0.376、p90 较 #27 0.771±0.218 收窄）。达标后回填本 ADR「已确认」并关闭 #27；未达标则记录并考虑下一轮。
-- **决定状态：维持 primary baseline 指定，稳健性待 3-seed 重跑确认。**
+- **3-seed 重跑（已完成，2026-07-10）**：用新配置在 v2 上跑 seed 42/43/44（100 epoch + cosine lr 0.001->1e-5）。重构总场 ≥60° test 结果（best_validation）：
+
+  | seed | best_ep | val median | test median | test mean | test p90 | test max |
+  |------|---------|------------|-------------|-----------|----------|----------|
+  | 42   | 95      | 0.044      | 0.415       | 0.400     | 0.605    | 0.610    |
+  | 43   | 99      | 0.035      | 0.445       | 0.440     | 0.712    | 0.720    |
+  | 44   | 100     | 0.042      | 0.390       | 0.425     | 0.628    | 0.628    |
+  | **3-seed mean±std** | - | - | **0.417±0.028** | **0.422±0.020** | **0.648±0.057** | **0.653±0.059** |
+
+  对照 #27（v2 40ep 恒定 lr）：median 0.406±0.043、p90 0.771±0.218、best_ep=[38,40,40]。对照 A/B（v1 seed42 20ep）：median 0.376、p90 0.553、best_ep 17。
+- **结论：部分成功、未达 #28 成功判据**。① **尾部稳定化达成**：p90 0.771±0.218 -> 0.648±0.057（均值降 0.12、方差收窄约 4 倍），max 从 0.97 降到 0.72（个别 case 近失效基本解决），跨 seed 稳定性全面提升（median std 0.043->0.028）；② **median 未改善、仍劣于 A/B**：0.406->0.417（3 seed 全 >0.39，无一达 0.376），seed42 从 #27 的 0.373 升到 0.415（更久训练反令该 seed 外推 median 变差），val median 大降（0.075->0.044）但外推未转化--内插/外推鸿沟依旧；③ **收敛仍未达标**：best_ep=[95,99,100]，seed44 卡末轮 100、seed42/43 接近末轮，即使末段 lr->1e-5 best 仍出现在末段（#28 收敛判据"所有 seed best_ep<epochs"未满足）。
+- **根因（结合 p90 诊断）**：尾部失效是 **70° 大角度外推极限**（诊断证实 top-10% 最差 case 跨 seed 全为 70°，60°/65° 良好）。加 epoch+cosine 缓解了 70° 失效（p90 降），但未解决根本：70° 是训练域 0–55° 的最远外推点（55->70° 跨 15°）。median 不改善 + 收敛卡末轮 暗示**训练侧调参（epoch/schedule）已接近收益上限**；进一步改善需数据/标定侧（70° β 标定修正，ADR-0015 可选第三步）或模型侧（容量/正则），而非更多 epoch。A/B 的 0.376 经 v2 跨 seed 证实为单 seed 偏优采样，primary baseline 真实外推水平约 0.40–0.42。
+- **决定状态：维持 primary baseline 指定**（仍是最优参数化、无更优替代），但**稳健性仍未确认**。训练侧（#28）已到收益上限；后续转数据/标定侧（70° 外推/β 标定，另一 issue）。#27、#28 成功标准均未达成，暂不关闭；待数据/标定侧修复后重判。
