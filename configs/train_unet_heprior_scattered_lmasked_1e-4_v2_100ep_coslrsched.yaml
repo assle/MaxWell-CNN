@@ -1,0 +1,64 @@
+# U-Net 散射场预测目标 + 入射 H/E 先验 + masked 物理损失：lambda_physics = 1.0e-4
+#（primary baseline，ADR-0015 / ADR-0016）--训练侧加 epoch + LR schedule 巩固版（issue #28）。
+#
+# 与 configs/train_unet_heprior_scattered_lmasked_1e-4_v2.yaml（#27、40 epoch、恒定 lr）
+# 的唯一差异：训练 100 epoch（原 40）+ cosine annealing LR schedule
+# （lr 0.001 -> min_lr 1.0e-5，T_max=epochs）。数据 / 切分 / 预测目标 / 物理损失不变：
+# 继续 data/lens_sweep_v2.h5、parameter_held_out、test_incident_angle_min_deg=60、
+# validation_fraction=0.1、split.seed=42；scattered 目标 + masked Maxwell curl、λ=1e-4。
+# lr_schedule 默认 none = 恒定 lr（向后兼容）；本配置显式 cosine 解除 #27 的恒定-lr 约束。
+# training.seed=42 锚定与 A/B / #27 的同 seed 对照；seed 43/44 用
+# `python -m maxwell_train.train --config <本文件> --seed 43/44` 跑（split.seed 不变）。
+dataset:
+  path: data/lens_sweep_v2.h5
+
+prediction_target: scattered
+
+split:
+  strategy: parameter_held_out
+  test_incident_angle_min_deg: 60.0
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels:
+    - epsilon
+    - wavelength
+    - sin_incident_angle
+    - cos_incident_angle
+    - incident_ez_real
+    - incident_ez_imag
+    - incident_hx_real
+    - incident_hx_imag
+    - incident_hy_real
+    - incident_hy_imag
+
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 6
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 42
+  lr_schedule: cosine
+  lr_schedule_min_lr: 1.0e-5
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 1.0e-4
+  physics_loss: masked_curl
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+
+outputs:
+  run_root: runs
+  run_label: heprior_scattered_masked_physics_sweep_lphys1e-4_v2_100ep_coslrsched
+  plot: true
+  dataset_hash: true

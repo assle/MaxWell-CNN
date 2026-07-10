@@ -43,6 +43,10 @@ SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
 # scattered = 散射场（总场减标定入射场先验；监督损失与标准化在散射场，评估与物理残差在重构总场）。
 SUPPORTED_PREDICTION_TARGETS = {"total", "scattered"}
 
+# LR schedule 词汇表（issue #28）：none = 恒定 lr（默认，向后兼容）；
+# cosine = CosineAnnealingLR（lr -> min_lr，T_max=epochs）。
+SUPPORTED_LR_SCHEDULES = {"none", "cosine"}
+
 
 @dataclass(frozen=True)
 class DatasetConfig:
@@ -77,6 +81,8 @@ class TrainingConfig:
     learning_rate: float
     epochs: int
     seed: int
+    lr_schedule: str = "none"
+    lr_schedule_min_lr: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -200,6 +206,8 @@ def load_train_config(path: str | Path) -> TrainConfig:
         learning_rate=float(_require(training_raw, "learning_rate", "training")),
         epochs=int(_require(training_raw, "epochs", "training")),
         seed=int(_require(training_raw, "seed", "training")),
+        lr_schedule=str(training_raw.get("lr_schedule", "none")),
+        lr_schedule_min_lr=float(training_raw.get("lr_schedule_min_lr", 0.0)),
     )
 
     loss_raw = _require(raw, "loss", "loss")
@@ -338,6 +346,19 @@ def validate_train_config(config: TrainConfig) -> None:
         raise ValueError("training.learning_rate must be positive")
     if config.training.epochs <= 0:
         raise ValueError("training.epochs must be positive")
+    if config.training.lr_schedule not in SUPPORTED_LR_SCHEDULES:
+        raise ValueError(
+            f"unsupported lr_schedule {config.training.lr_schedule!r}; "
+            f"supported: {sorted(SUPPORTED_LR_SCHEDULES)}"
+        )
+    if config.training.lr_schedule == "cosine":
+        if config.training.lr_schedule_min_lr < 0:
+            raise ValueError("training.lr_schedule_min_lr must be non-negative")
+        if config.training.lr_schedule_min_lr >= config.training.learning_rate:
+            raise ValueError(
+                "training.lr_schedule_min_lr must be less than "
+                "training.learning_rate for a cosine schedule to decay"
+            )
     if config.model.base_channels <= 0:
         raise ValueError("model.base_channels must be positive")
     if config.model.depth <= 0:

@@ -215,11 +215,25 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
         ).to(device)
         optimizer = torch.optim.Adam(model.parameters(), lr=config.training.learning_rate)
 
+        # 可选 cosine annealing LR schedule（issue #28）：默认 lr_schedule="none" = 恒定 lr
+        # （向后兼容，A/B 复现不受影响）。配置 cosine 时构造 CosineAnnealingLR，
+        # 每 epoch 末 step()，使末段步长收窄、外推稳定收敛。
+        scheduler = None
+        if config.training.lr_schedule == "cosine":
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=config.training.epochs,
+                eta_min=config.training.lr_schedule_min_lr,
+            )
+
         run.ensure_checkpoints_dir()
         best_metric: float | None = None
         best_epoch: int | None = None
 
         for epoch in range(1, config.training.epochs + 1):
+            # 记录本 epoch 训练用的学习率（scheduler step 前的值），写入指标行以便追踪 lr 衰减曲线。
+            current_lr = optimizer.param_groups[0]["lr"]
+
             _train_one_epoch(
                 model,
                 train_loader,
@@ -230,12 +244,14 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
 
             # 无梯度更新地评估 train 与 validation split；每个 split 追加一行。test 绝不按 epoch 评估。
             train_row = evaluator.split_row(model, train_loader, epoch=epoch, split="train")
+            train_row["learning_rate"] = current_lr
             run.append_metric_row(train_row)
 
             if val_loader is not None:
                 val_row = evaluator.split_row(
                     model, val_loader, epoch=epoch, split="validation"
                 )
+                val_row["learning_rate"] = current_lr
                 run.append_metric_row(val_row)
 
                 # 按最低 validation median relative field error 选 best checkpoint（绝不用 test 指标）。改进时保存。
@@ -253,6 +269,10 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
                         selection_metric=val_metric,
                     )
             print(f"epoch {epoch}/{config.training.epochs}: wrote train/validation metrics")
+
+            # epoch 末步进 scheduler（cosine decay）。无 schedule 时不步进（恒定 lr）。
+            if scheduler is not None:
+                scheduler.step()
 
         # 始终保存最终模型。不保存周期性 epoch_N checkpoint。
         final_epoch = config.training.epochs
@@ -281,6 +301,9 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
             "device": str(device),
             "lambda_data": config.loss.lambda_data,
             "lambda_physics": config.loss.lambda_physics,
+            "lr_schedule": config.training.lr_schedule,
+            "lr_schedule_min_lr": config.training.lr_schedule_min_lr,
+            "final_learning_rate": optimizer.param_groups[0]["lr"],
             "train_cases": int(len(split.train)),
             "validation_cases": int(len(split.validation)),
             "test_cases": int(len(split.test)),

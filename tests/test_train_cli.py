@@ -74,6 +74,8 @@ def _write_tiny_config(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    lr_schedule: str | None = None,
+    lr_schedule_min_lr: float | None = None,
 ) -> None:
     loss_parts = [
         "lambda_data: 1.0",
@@ -103,6 +105,18 @@ def _write_tiny_config(
             """
         ).strip()
         metrics_block = "\nmetrics:\n" + textwrap_indent(metrics_lines, "  ") + "\n"
+    training_lines = [
+        "batch_size: 2",
+        "learning_rate: 0.001",
+        f"epochs: {epochs}",
+        "seed: 42",
+    ]
+    if lr_schedule is not None:
+        training_lines.append(f"lr_schedule: {lr_schedule}")
+    if lr_schedule_min_lr is not None:
+        training_lines.append(f"lr_schedule_min_lr: {lr_schedule_min_lr}")
+    training_block = "\n".join(training_lines)
+
     text = dedent(
         f"""
             dataset:
@@ -133,10 +147,7 @@ def _write_tiny_config(
               depth: 2
 
             training:
-              batch_size: 2
-              learning_rate: 0.001
-              epochs: {epochs}
-              seed: 42
+            __TRAINING_BLOCK__
 
             loss:
             __LOSS_BLOCK__
@@ -149,6 +160,7 @@ def _write_tiny_config(
               dataset_hash: false
             """
     )
+    text = text.replace("__TRAINING_BLOCK__", textwrap_indent(training_block, "  "))
     text = text.replace("__LOSS_BLOCK__", textwrap_indent(loss_lines, "  "))
     text = text.replace("__METRICS_BLOCK__", metrics_block.rstrip())
     path.write_text(text, encoding="utf-8")
@@ -201,6 +213,8 @@ def _run_training(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    lr_schedule: str | None = None,
+    lr_schedule_min_lr: float | None = None,
 ) -> Path:
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
@@ -217,6 +231,8 @@ def _run_training(
         plot=plot,
         masked_residual_metrics=masked_residual_metrics,
         prediction_target=prediction_target,
+        lr_schedule=lr_schedule,
+        lr_schedule_min_lr=lr_schedule_min_lr,
     )
 
     train_module.main(["--config", str(config_path)])
@@ -681,3 +697,79 @@ def test_seed_override_changes_training_seed_not_split_seed(tmp_path, monkeypatc
     # split.seed is never touched by --seed: the case partition stays fixed.
     assert overridden_config.split.seed == 42
     assert overridden_config.split == default_config.split
+
+
+# --- issue #28: LR schedule ---
+
+
+def test_cosine_lr_schedule_decreases_learning_rate_across_epochs(tmp_path: Path):
+    """issue #28: cosine schedule 使学习率随 epoch 下降（每 epoch 末 step）。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    assert len(val_rows) == 2
+    lr_epoch1 = val_rows[0]["learning_rate"]
+    lr_epoch2 = val_rows[1]["learning_rate"]
+
+    assert lr_epoch1 == pytest.approx(0.001)
+    assert lr_epoch2 < lr_epoch1
+
+
+def test_no_lr_schedule_keeps_constant_learning_rate(tmp_path: Path):
+    """issue #28: 无 schedule（默认 none）= 恒定 lr（向后兼容，A/B 复现不变）。"""
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    val_rows = [r for r in rows if r["split"] == "validation"]
+    assert len(val_rows) == 2
+    assert val_rows[0]["learning_rate"] == pytest.approx(0.001)
+    assert val_rows[1]["learning_rate"] == pytest.approx(0.001)
+
+
+def test_summary_records_cosine_schedule_and_final_learning_rate(tmp_path: Path):
+    """issue #28: summary.json 记录 lr_schedule 设置与末轮学习率（cosine 衰减到 min_lr）。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["lr_schedule"] == "cosine"
+    assert summary["lr_schedule_min_lr"] == pytest.approx(1.0e-5)
+    # After 2 cosine steps (T_max=2) lr decays to eta_min.
+    assert summary["final_learning_rate"] < 0.001
+    assert summary["final_learning_rate"] == pytest.approx(1.0e-5, abs=1e-6)
+
+
+def test_no_schedule_summary_records_none_and_constant_lr(tmp_path: Path):
+    """issue #28: 无 schedule 时 summary 记录 none 与恒定 lr。"""
+    run_dir = _run_training(tmp_path, epochs=2)
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["lr_schedule"] == "none"
+    assert summary["lr_schedule_min_lr"] == 0.0
+    assert summary["final_learning_rate"] == pytest.approx(0.001)
+
+
+def test_metric_rows_record_learning_rate(tmp_path: Path):
+    """issue #28: 每个 epoch 的指标行记录本 epoch 训练用的 learning_rate。"""
+    run_dir = _run_training(
+        tmp_path,
+        epochs=2,
+        lr_schedule="cosine",
+        lr_schedule_min_lr=1.0e-5,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    for row in rows:
+        assert "learning_rate" in row
+        assert np.isfinite(row["learning_rate"])
+        assert row["learning_rate"] > 0
