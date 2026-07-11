@@ -51,7 +51,7 @@ D2（Ez/Faraday）vs D1（6ch），同一 test 集：
 
 ## 后续
 
-1. **（#32）λ 重标定后重跑 D2**：用 λ≈2e-6（或扫 1e-6/2e-6/5e-6）重跑 ezfaraday 3-seed，与 D1 在同一内插 test 上公平比较，才能定性"物理烘焙进架构"是否优于"6 通道 curl 损失"。
+1. **（#32 已完成）λ 重标定后重跑 D2**：已用 λ=2e-6（scale-matched，残差尺度比 ~57×）重跑 ezfaraday 3-seed。公平 A/B 结论：D2-2e-6 test median 0.0660±0.0094 vs D1 0.0475±0.0075（D2 仍差 ~39%），**Ez/Faraday 在本任务无精度收益**。详见 `docs/reports/2026-07-12-ezfaraday-lambda-retune-3seed.md`。
 2. 可选：调查 Faraday 推导在透镜界面的离散误差（ADR-0018 核心风险）对 D2 精度的贡献。
 3. 切分重定位已定，后续实验主指标统一用 `random_held_out` 内插 test；外推仅作 stress-test 报告。
 
