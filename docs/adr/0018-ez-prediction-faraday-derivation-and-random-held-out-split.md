@@ -47,7 +47,7 @@ issue #31 两项决策，互相独立、可分别 A/B 验证，避免两个变�
 代码、配置、测试与 3-seed A/B 均已完成。详见 `docs/reports/2026-07-11-ezfaraday-split-ablation-3seed.md`。
 
 - **切分改造：完全验证、决定性、跨 seed 稳健**。同一 6 通道模型仅切分改变：外推 test median 0.417 -> 内插 test median **0.0475±0.0061**（~8.8× 改善），p90 0.648 -> 0.067。D1 test median (0.0475) ≈ val median (0.0478)，无泛化 gap（test 已是内插）；C baseline test (0.42) ≫ val (0.04) 的巨大 gap 即外推。3-seed 确认 issue 根因论断：70° 失效是数据/外推问题、非模型问题。采纳 `random_held_out` 内插 test 为**主指标**，`parameter_held_out` 保留为次要 stress-test。
-- **结构改造：已实现、物理自洽、更稳定，但 A/B 被 λ 混淆**。D2（Ez/Faraday）vs D1（6ch）同一 test 集：test median 0.0625±0.0018 vs 0.0475±0.0061（D2 当前差 ~32%，但跨 seed 方差降 ~3.4×）。Faraday 推导出的 H 未恶化场一致性（重构总场 curl residual ~2.37 vs D1 ~2.45）。**混淆变量**：波方程残差量纲比 curl 大 ~54×，沿用 baseline λ=1e-4 使 D2 物理项 = data 项的 ~2.3 倍（baseline 仅 ~3%），即 λ 未按波残差尺度重标定。故不能据当前结果断言结构改造无益；公平比较需 λ≈2e-6 重标定后重跑（另开 issue）。
+- **结构改造：已实现、物理自洽、更稳定，但 A/B 被 λ 混淆**。D2（Ez/Faraday）vs D1（6ch）同一 test 集：test median 0.0625±0.0018 vs 0.0475±0.0061（D2 当前差 ~32%，但跨 seed 方差降 ~3.4×）。Faraday 推导出的 H 未恶化场一致性（重构总场 curl residual ~2.37 vs D1 ~2.45）。**混淆变量**：波方程残差量纲比 curl 大 ~54×，沿用 baseline λ=1e-4 使 D2 物理项 = data 项的 ~2.3 倍（baseline 仅 ~3%），即 λ 未按波残差尺度重标定。故不能据当前结果断言结构改造无益；公平比较需 λ≈2e-6 重标定后重跑（#32）。
 - **代码/配置/测试**：如上文（切分 + Faraday 推导 + 波残差 + 通用标准化 + scattered_ez 管线；290 项训练侧测试通过，3 项 CLI `--help` 失败为环境问题：`maxwell_train` 未在 wheel 包内，需 `PYTHONPATH=src`，与本改动无关）。
 
 - **切分**：`splits.py` `build_random_held_out_split` + `build_split` 分派；`config.py` 新增 `SplitConfig.test_fraction`、`SUPPORTED_SPLIT_STRATEGIES` 加 `random_held_out`、按策略校验。
