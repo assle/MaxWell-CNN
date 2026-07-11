@@ -342,7 +342,7 @@ HDF5 导出契约（总场，ADR-0003）、β 标定（ADR-0015）、checkpoint 
 **3-seed A/B 结论（2026-07-11，详见 `docs/reports/2026-07-11-ezfaraday-split-ablation-3seed.md`）**：
 
 - ① 切分改造**决定性成功**：同一 6 通道模型，外推 test median 0.417 -> 内插 test median **0.0475±0.006**（~8.8×，3-seed 稳健）；D1 test median (0.048) ≈ val median (0.048)，无泛化 gap--证明 test 已是内插、70° 失效是数据/外推问题。**采纳 `random_held_out` 内插 test 为主指标**。
-- ② 结构改造**已实现、物理自洽、更稳定，但 A/B 被 λ 混淆**：D2（Ez/Faraday）vs D1（6ch）同一 test 集，test median 0.0625 vs 0.0475（当前差 ~32%，但跨 seed 方差降 ~3.4×）。波方程残差量纲比 curl 大 ~54×，沿用 λ=1e-4 使物理项过重（~2.3× data，baseline 仅 ~3%）；公平比较需按波残差尺度重标定 λ（~2e-6），见 follow-up #32。
+- ② 结构改造**已实现、物理自洽，但公平 A/B 确认在本任务上无精度收益（#32 已完成）**：issue #31 发现 λ 混淆（波残差量纲比 curl 大 ~57×，λ=1e-4 使 D2 物理/data ≈ 207% vs D1 ~5%）。#32 按残差尺度比重标定 λ=2e-6（物理/data 降到 7.4%），3-seed 公平 A/B：D2-2e-6 test median **0.0660±0.0094** vs D1 **0.0475±0.0075**（D2 仍差 ~39%）。**Ez/Faraday 结构不优于 6 通道 curl**；D1 保持 canonical（ADR-0016）。详见 `docs/reports/2026-07-12-ezfaraday-lambda-retune-3seed.md`。
 
 ## 当前 runs 怎么看
 
@@ -391,7 +391,9 @@ checkpoints/final.pt
 | `20260711-165346/173318/181206_..._coslrsched_rh` | D1 split-A/B（同 C，仅切分变） | random_held_out（内插） | **0.0475±0.006** | **0.067±0.008** |
 | `20260711-201316/205413/213644_..._ezfaraday_..._rh` | D2 ezfaraday（2ch Ez+Faraday+masked_ez_wave） | random_held_out（内插） | 0.0625±0.002 | 0.081±0.002 |
 
-D1 与 D2 切分配置相同（`split.seed=42`），test 集完全相同（234 例），结构 A/B 是同尺子干净对比。完整 per-seed 数值见各 run 的 `summary.json` 与 `docs/reports/2026-07-11-ezfaraday-split-ablation-3seed.md`。
+| `20260712-00{0227}/...`、`runs/20260712-01{0349,4150}/...` | D2-2e-6 ezfaraday λ 重标定（#32） | random_held_out（内插） | 0.0660±0.009 | 0.090±0.017 |
+
+D1 与 D2 切分配置相同（`split.seed=42`），test 集完全相同（234 例），结构 + λ A/B 是同尺子干净对比。完整 per-seed 数值见各 run 的 `summary.json` 与 `docs/reports/2026-07-12-ezfaraday-lambda-retune-3seed.md`。
 
 ## 当前结论
 
@@ -411,7 +413,9 @@ masked vs full-domain physics loss 之争已结案：masked 胜出并成为 base
 代表性消融与 3-seed 巩固结果归档于 `docs/reports/`（2026-07-08 ~ 2026-07-10）。
 继续在训练侧扫 lambda / epoch / schedule 不再产生收益。
 
-**issue #31 结论（2026-07-11，ADR-0018）**：70° 外推失效的根因已定--是**数据/外推问题**（非模型容量/正则）。切分重定位（`random_held_out` 内插 test，大角度纳入训练）3-seed 决定性验证：同一模型外推 test median 0.417 -> 内插 0.0475（~8.8×），且 test ≈ val（无泛化 gap）。**主指标从外推重定位为内插**，模型内插真实上限 ~0.05；`parameter_held_out` 外推保留为次要 stress-test。结构改造（Ez+Faraday）已实现、物理自洽、更稳定，但公平 A/B 需按波残差尺度重标定 λ（follow-up #32），暂不判结构优劣。
+**issue #31 结论（2026-07-11，ADR-0018）**：70° 外推失效的根因已定--是**数据/外推问题**（非模型容量/正则）。切分重定位（`random_held_out` 内插 test，大角度纳入训练）3-seed 决定性验证：同一模型外推 test median 0.417 -> 内插 0.0475（~8.8×），且 test ≈ val（无泛化 gap）。**主指标从外推重定位为内插**，模型内插真实上限 ~0.05；`parameter_held_out` 外推保留为次要 stress-test。
+
+**issue #32 结论（2026-07-12，ADR-0018）**：λ 重标定消除混淆变量后，公平 A/B 确认 **Ez/Faraday 结构改造在本任务上无精度收益**。按波残差/curl 残差尺度比（~57×，`scripts/measure_residual_scale_ratio.py` 实测）重标定 λ=2e-6，使 D2 物理/data 比从 207% 降到 7.4%（与 D1 的 5.2% 同属轻约束）。3-seed 公平 A/B：D2-2e-6 test median 0.0660±0.0094 vs D1 0.0475±0.0075（D2 仍差 ~39%）。D1（6ch curl，ADR-0016 canonical）保持最优结构。附带发现：较重 λ=1e-4 起正则化作用（D2-1e-4 std 0.0022 vs D2-2e-6 std 0.0094）。
 
 ## 下一阶段的清晰问题
 
@@ -441,8 +445,8 @@ best_validation.pt 仍按 validation.relative_field_error_median 选。
 > **更新（issue #31 / ADR-0018，3-seed A/B 已完成）**：上述"外推为主判据"的方法学已重定位**并验证**。
 > p90 诊断 + 3-seed A/B 证实 70° 失效是**数据问题**（55->70° 跨 15° 纯外推对插值型 NN 不可能），非模型容量/正则问题。ADR-0018 两项决策的 A/B 结论：
 > ① 切分重定位**决定性成功**--同一 6 通道模型外推 test median 0.417 -> 内插 0.0475（~8.8×，3-seed 稳健），采纳 `random_held_out` 内插 test 为**主指标**，`parameter_held_out` 外推降为次要 stress-test；
-> ② 结构改造（Ez+Faraday）已实现、物理自洽、更稳定，但 A/B 被 λ 混淆（波残差量纲比 curl 大 ~54×，沿用 λ=1e-4 使物理项过重）--公平比较需按波残差尺度重标定 λ，见 follow-up #32。
-> 详见 `docs/adr/0018-*.md`、`docs/reports/2026-07-11-ezfaraday-split-ablation-3seed.md`。
+> ② 结构改造（Ez+Faraday）公平 A/B 已完成（#32）：λ 重标定后 D2-2e-6 test median 0.0660±0.0094 vs D1 0.0475±0.0075，**Ez/Faraday 在本任务无精度收益**，D1（6ch curl）保持 canonical。若未来再试"物理烘焙进架构"，应考虑更高阶 Faraday 离散格式或在更复杂多散射体数据集上评估。
+> 详见 `docs/adr/0018-*.md`、`docs/reports/2026-07-12-ezfaraday-lambda-retune-3seed.md`。
 
 ## 现在该停下来的东西
 
