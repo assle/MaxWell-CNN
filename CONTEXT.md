@@ -112,6 +112,10 @@ _Avoid_: Scattered field, incident-subtracted field, snapshot, raw time series
 训练侧把替代模型预测目标从总场改为散射场（导出总场减去按 incident field calibration 标定的入射场先验）；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 标定入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突（ADR-0015）。
 _Avoid_: Total-field prediction target, learned incident wave, raw prior subtraction (beta=1)
 
+**Faraday-derived field prediction**:
+训练侧结构改造（issue #31）：网络只预测散射场 Ez（2 实通道），由离散 Faraday 定律推导散射场 Hx/Hy（Hx=(1/iω)∂Ez/∂y、Hy=-(1/iω)∂Ez/∂x），使 Faraday 耦合由构造恒等满足而非靠损失惩罚（WaveY-Net arXiv:2203.01248 的对偶）。总场按 total_Ez = scattered_Ez + β·incident_Ez、total_H = Faraday(total_Ez) 重构，评估仍在总场上算。是 Scattered-field prediction target 的结构变体（2 通道 Ez + 推导 H，而非 6 通道全预测）。HDF5 导出仍是总场；不 import Meep（ADR-0005、ADR-0018）。
+_Avoid_: Six-channel full-field prediction, learned H field, curl-residual-penalized coupling
+
 **Incident field calibration (β)**:
 把解析入射场先验按复标量 β 标定到该 case FDTD 实际尺度的操作，使 scattered = total − β·prior；β 由该 case 全场三分量最小二乘 total ≈ β·prior 拟合，因 FDTD 线源驱动入射波的幅度/相位与解析单位先验不一致（故 β=1 的原始相减有害）。
 _Avoid_: Unit-amplitude prior subtraction, raw prior subtraction (beta=1)
@@ -192,6 +196,10 @@ _Avoid_: Experiment, training session, reusable output slot
 按光源或透镜参数范围留出训练、验证和测试集合，用来评估替代模型在随机逐行切分之外的泛化能力。
 _Avoid_: Pure random split, row-only split
 
+**Random held-out split**:
+按 incident angle 分层随机留出训练、验证和测试集合的切分策略（issue #31）：每个角度值（含 ≥60°）按比例随机留出一部分进入 test，使 test 跨全角度范围、是内插而非外推留出；全部角度纳入训练。固定 seed 下确定可复现。主指标从外推 test 重定位为内插 test，与文献对齐；Parameter-held-out split 保留为次要 stress-test（ADR-0018）。
+_Avoid_: Extrapolation-only test, angle-range-exclusive split
+
 **Physics residual**:
 把模型预测的复数稳态场代回 Maxwell 方程后得到的方程不满足程度。
 _Avoid_: Data loss, label error, visual error
@@ -215,6 +223,10 @@ _Avoid_: Whole monitor region, after-lens monitor, focal-region monitor
 **Maxwell curl residual**:
 一种一阶物理残差，用来检查预测的 `Hx`、`Hy` 与 `Ez` 复数稳态场之间的旋度耦合关系。
 _Avoid_: Ez-only residual, Helmholtz-only residual
+
+**Ez wave-equation residual**:
+预测 Ez 上的二阶物理残差 ∇²Ez + ω²ε Ez（issue #31）：ε-aware（逐格点相对介电常数），对应 Ampere 一致性；Faraday 耦合已由 Faraday-derived field prediction 的构造恒等满足，故物理约束聚焦在唯一被预测的 Ez 上。在重构总场上算（ADR-0015）；真值 Ez 上近零（有效标尺），对应既有 Maxwell curl residual ~0.08 的标尺语义。与 Maxwell curl residual（三分量一阶 curl）并列。
+_Avoid_: Three-component curl residual, Faraday-penalized residual
 
 **Normalized training units**:
 训练侧计算物理残差时沿用 FDTD dataset 的微米坐标尺度以及 Meep 风格的归一化频率和介电常数，不切换到 SI 单位。

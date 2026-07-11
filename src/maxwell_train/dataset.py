@@ -97,6 +97,52 @@ class HDF5FieldDataset:
             params=params,
         )
 
+    def case_ids(self) -> np.ndarray:
+        """全部 case_id 的一次性 1D 读取（避免逐行 slab 读）。"""
+        if "case_id" in self._h5:
+            return np.asarray(self._h5["case_id"][:])
+        return np.arange(self._num_cases, dtype=np.int64)
+
+    def incident_angles(self) -> np.ndarray:
+        """全部 incident_angle_deg 的一次性 1D 读取。"""
+        return np.asarray(self._h5["incident_angle_deg"][:])
+
+    def wavelengths(self) -> np.ndarray:
+        """全部 wavelength_um 的一次性 1D 读取。"""
+        return np.asarray(self._h5["wavelength_um"][:])
+
+    def read_all_rows(self) -> list[DatasetRow]:
+        """一次性批量读取全部 simulation case（单次高效 HDF5 pass）。
+
+        与反复调用 ``__getitem__``（每次小 slab 读、在 HDF5 分块存储下极慢）不同，
+        本方法把 epsilon/fields/参数各读一次到内存，再构造 DatasetRow。返回顺序为
+        存储（行索引）顺序。各 DatasetRow 的 epsilon/fields 是批量数组的视图，
+        调用方在不再需要时应释放本方法返回的列表以回收底层内存。
+        """
+        n = self._num_cases
+        epsilons = self._h5["epsilon"][:]
+        fields = self._h5["fields"][:]
+        wavelengths = self._h5["wavelength_um"][:]
+        angles = self._h5["incident_angle_deg"][:]
+        case_ids_arr = (
+            self._h5["case_id"][:] if "case_id" in self._h5 else np.arange(n, dtype=np.int64)
+        )
+        params_bulk = self._read_all_params_bulk()
+
+        rows: list[DatasetRow] = []
+        for i in range(n):
+            rows.append(
+                DatasetRow(
+                    case_id=int(case_ids_arr[i]),
+                    epsilon=epsilons[i],
+                    fields=fields[i],
+                    wavelength_um=float(wavelengths[i]),
+                    incident_angle_deg=float(angles[i]),
+                    params=self._params_row_from_bulk(params_bulk, i),
+                )
+            )
+        return rows
+
     def close(self) -> None:
         self._h5.close()
 
@@ -168,4 +214,35 @@ class HDF5FieldDataset:
                     value = value.item() if hasattr(value, "item") else value
                 section[key] = value
             params[group_name] = section
+        return params
+
+    def _read_all_params_bulk(self) -> dict[str, dict[str, np.ndarray]]:
+        """把每个 per-case 参数列一次性读为 1D 数组（供 read_all_rows 批量构造）。"""
+        out: dict[str, dict[str, np.ndarray]] = {}
+        for group_name in _PARAM_GROUPS:
+            group = self._h5.get(group_name)
+            if group is None:
+                continue
+            section: dict[str, np.ndarray] = {}
+            for key in group.keys():
+                section[key] = group[key][:]
+            out[group_name] = section
+        return out
+
+    @staticmethod
+    def _params_row_from_bulk(
+        bulk: dict[str, dict[str, np.ndarray]], index: int
+    ) -> dict[str, dict[str, Any]]:
+        """从批量参数数组取第 index 行，语义与 _read_params 一致（解码字符串、标量化）。"""
+        params: dict[str, dict[str, Any]] = {}
+        for group_name, section in bulk.items():
+            row_section: dict[str, Any] = {}
+            for key, arr in section.items():
+                value = arr[index]
+                if h5py.check_string_dtype(arr.dtype) is not None:
+                    value = value.decode("utf-8") if isinstance(value, bytes) else value
+                else:
+                    value = value.item() if hasattr(value, "item") else value
+                row_section[key] = value
+            params[group_name] = row_section
         return params

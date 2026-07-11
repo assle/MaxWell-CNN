@@ -27,6 +27,7 @@ from maxwell_train.config import (  # noqa: E402
     TrainingConfig,
 )
 from maxwell_train.evaluation import Evaluator  # noqa: E402
+from maxwell_train.physics import reconstruct_total_from_ez  # noqa: E402
 from maxwell_train.models.unet import UNet  # noqa: E402
 from maxwell_train.standardization import FieldChannelStandardizer  # noqa: E402
 
@@ -40,7 +41,10 @@ def _tiny_config(
     physics_loss: str = "none",
     masked_metrics_enabled: bool = False,
     prediction_target: str = "total",
+    out_channels: int | None = None,
 ) -> TrainConfig:
+    if out_channels is None:
+        out_channels = 2 if prediction_target == "scattered_ez" else 6
     return TrainConfig(
         dataset=DatasetConfig(path=str(tmp_path / "data.h5")),
         split=SplitConfig(
@@ -50,7 +54,7 @@ def _tiny_config(
             seed=42,
         ),
         inputs=InputsConfig(channels=("epsilon",)),
-        model=ModelConfig(name="unet", in_channels=1, out_channels=6, base_channels=4, depth=2),
+        model=ModelConfig(name="unet", in_channels=1, out_channels=out_channels, base_channels=4, depth=2),
         training=TrainingConfig(batch_size=2, learning_rate=0.001, epochs=1, seed=42),
         loss=LossConfig(
             lambda_data=1.0,
@@ -75,14 +79,15 @@ def _tiny_config(
     )
 
 
-def _standardizer() -> FieldChannelStandardizer:
+def _standardizer(n_channels: int = 6) -> FieldChannelStandardizer:
     rng = np.random.default_rng(0)
-    return FieldChannelStandardizer.fit(rng.standard_normal((4, 6, NY, NX)).astype(np.float32))
+    return FieldChannelStandardizer.fit(rng.standard_normal((4, n_channels, NY, NX)).astype(np.float32))
 
 
 def _make_evaluator(tmp_path, **kwargs):
     config = _tiny_config(tmp_path, **kwargs)
-    standardizer = _standardizer()
+    n_channels = 2 if config.prediction_target == "scattered_ez" else 6
+    standardizer = _standardizer(n_channels)
     evaluator = Evaluator(
         config=config,
         standardizer=standardizer,
@@ -305,3 +310,147 @@ def test_scattered_roundtrip_pred_total_equals_target_total(tmp_path):
 
     rel = relative_field_error_per_case(pred_total, torch.from_numpy(total_raw))
     np.testing.assert_allclose(rel, np.zeros_like(rel), atol=1e-5)
+
+
+
+# --- issue #31: scattered_ez（Ez 预测 + Faraday 推导）模式 ---
+
+
+def test_reconstruct_total_in_scattered_ez_mode_delegates_to_faraday(tmp_path):
+    """scattered_ez 模式：reconstruct_total 去标准化 2 通道 Ez，切片 incident 的 Ez
+    通道，交由 reconstruct_total_from_ez（Faraday 推导 H）重构 6 通道总场。"""
+    import math
+
+    evaluator, _, standardizer = _make_evaluator(tmp_path, prediction_target="scattered_ez")
+    assert standardizer.num_channels == 2
+    rng = np.random.default_rng(11)
+    raw_scat_ez = rng.standard_normal((2, 2, NY, NX)).astype(np.float32)
+    pred_std = torch.from_numpy(standardizer.transform(raw_scat_ez)).requires_grad_(True)
+    incident = torch.from_numpy(rng.standard_normal((2, 6, NY, NX)).astype(np.float32))
+
+    total = evaluator.reconstruct_total(pred_std, incident)
+    assert total.shape == (2, 6, NY, NX)
+    omega = 2.0 * math.pi / 1.0
+    expected = reconstruct_total_from_ez(
+        torch.from_numpy(raw_scat_ez), incident[:, 4:6], omega=omega, resolution=20
+    )
+    np.testing.assert_allclose(total.detach().numpy(), expected.numpy(), atol=1e-5)
+    # 可微：物理残差路径需保留 autograd 图。
+    total.sum().backward()
+    assert pred_std.grad is not None and torch.isfinite(pred_std.grad).all()
+
+
+def test_compute_loss_masked_ez_wave_is_finite_and_flows(tmp_path):
+    """scattered_ez + masked_ez_wave：损失分项有限、物理项非负、梯度可回传。"""
+    evaluator, _, standardizer = _make_evaluator(
+        tmp_path,
+        prediction_target="scattered_ez",
+        lambda_physics=1e-4,
+        physics_loss="masked_ez_wave",
+    )
+    rng = np.random.default_rng(3)
+    pred_std = torch.randn(2, 2, NY, NX, requires_grad=True)
+    target_std = torch.randn(2, 2, NY, NX)
+    epsilon = torch.full((2, NY, NX), 2.25)
+    incident = torch.from_numpy(rng.standard_normal((2, 6, NY, NX)).astype(np.float32))
+    mask = torch.ones((2, NY, NX), dtype=torch.bool)
+
+    physics_pred = evaluator.reconstruct_total(pred_std, incident)
+    total, data, physics = evaluator.compute_loss(
+        pred_std, target_std, epsilon=epsilon,
+        physics_prediction=physics_pred, clean_interior_mask=mask,
+    )
+    assert torch.isfinite(total)
+    assert float(data) >= 0.0
+    assert float(physics) >= 0.0
+    total.backward()
+    assert pred_std.grad is not None and torch.isfinite(pred_std.grad).all()
+
+
+def _ez_loader(standardizer, n=3):
+    rng = np.random.default_rng(n + 100)
+    inputs = torch.randn(n, 1, NY, NX)
+    fields_std = torch.from_numpy(
+        standardizer.transform(rng.standard_normal((n, 2, NY, NX)).astype(np.float32))
+    )
+    epsilon = torch.ones(n, 1, NY, NX)
+    incident = torch.from_numpy(rng.standard_normal((n, 6, NY, NX)).astype(np.float32))
+    mask = torch.ones((n, NY, NX), dtype=torch.bool)
+    return DataLoader(
+        TensorDataset(inputs, fields_std, epsilon, incident, mask), batch_size=2
+    )
+
+
+def test_split_row_in_scattered_ez_mode(tmp_path):
+    """端到端：scattered_ez 模式 split_row 产出 6 通道重构总场指标、损失有限。"""
+    evaluator, config, standardizer = _make_evaluator(
+        tmp_path,
+        prediction_target="scattered_ez",
+        lambda_physics=1e-4,
+        physics_loss="masked_ez_wave",
+    )
+    assert config.model.out_channels == 2
+    model = UNet(in_channels=1, out_channels=2, base_channels=4, depth=2)
+    loader = _ez_loader(standardizer, n=3)
+
+    preds, targets, eps, mask, loss_metrics = evaluator.collect_predictions(model, loader)
+    assert preds.shape == (3, 6, NY, NX)  # 重构总场恒为 6 通道
+    assert targets.shape == (3, 6, NY, NX)
+    assert all(np.isfinite(v) for v in loss_metrics.values())
+
+    row = evaluator.split_row(model, loader, epoch=1, split="test")
+    for key in (
+        "total_loss", "data_loss", "physics_loss",
+        "relative_field_error", "relative_field_error_median",
+    ):
+        assert key in row
+        assert row[key] is None or np.isfinite(row[key])
+
+
+def test_scattered_ez_roundtrip_near_zero_on_consistent_field(tmp_path):
+    """完美预测真值散射 Ez -> Faraday 推导 -> 重构总场，相对误差为离散量级（seam 2）。"""
+    import math
+    from maxwell_train.metrics import relative_field_error_per_case
+
+    ny, nx = 60, 80
+    res = 40
+    dx = 1.0 / res
+    omega = 2.0 * math.pi
+    x = (np.arange(nx, dtype=np.float64) - (nx - 1) / 2.0) * dx
+    y = (np.arange(ny, dtype=np.float64) - (ny - 1) / 2.0) * dx
+    X, Y = np.meshgrid(x, y)
+
+    def _pw(theta_deg, amp):
+        th = math.radians(theta_deg)
+        kx, ky = omega * math.cos(th), omega * math.sin(th)
+        ez = amp * np.exp(1j * (kx * X + ky * Y))
+        hx = (ky / omega) * ez
+        hy = -(kx / omega) * ez
+        return hx, hy, ez
+
+    hx_i, hy_i, ez_i = _pw(0.0, 1.0)
+    hx_s, hy_s, ez_s = _pw(30.0, 0.3)
+    total = np.stack(
+        [hx_i.real + hx_s.real, hx_i.imag + hx_s.imag,
+         hy_i.real + hy_s.real, hy_i.imag + hy_s.imag,
+         ez_i.real + ez_s.real, ez_i.imag + ez_s.imag],
+        axis=0,
+    ).astype(np.float32)[None]  # [1, 6, ny, nx]
+    incident = np.stack(
+        [hx_i.real, hx_i.imag, hy_i.real, hy_i.imag, ez_i.real, ez_i.imag], axis=0
+    ).astype(np.float32)[None]  # β=1 标定入射场（先验与实际入射一致）
+
+    from maxwell_train.target import scattered_ez_fields
+    scat_ez = scattered_ez_fields(total, incident)  # [1, 2, ny, nx]
+    standardizer = FieldChannelStandardizer.fit(scat_ez)
+    pred_std = torch.from_numpy(standardizer.transform(scat_ez))  # 完美预测
+    incident_t = torch.from_numpy(incident)
+
+    evaluator, _, _ = _make_evaluator(tmp_path, prediction_target="scattered_ez")
+    evaluator._standardizer = standardizer
+    evaluator._wavelength_um = 1.0
+    evaluator._resolution = res
+    pred_total = evaluator.reconstruct_total(pred_std, incident_t)
+
+    rel = relative_field_error_per_case(pred_total, torch.from_numpy(total))
+    assert float(rel[0]) < 0.1

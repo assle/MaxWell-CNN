@@ -33,15 +33,15 @@ SUPPORTED_INPUT_CHANNELS = {
 SUPPORTED_MODEL_NAMES = {"unet"}
 
 # 第一版切分策略词汇表。
-SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out"}
+SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out", "random_held_out"}
 
 # 物理损失词汇表。缺失的 legacy 配置按 lambda_physics 推断：
 # 0 -> none，非零 -> full_domain_curl。
-SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl"}
+SUPPORTED_PHYSICS_LOSSES = {"none", "full_domain_curl", "masked_curl", "ez_wave", "masked_ez_wave"}
 
 # 预测目标词汇表（ADR-0015）：total = 总场（监督基线，默认）；
 # scattered = 散射场（总场减标定入射场先验；监督损失与标准化在散射场，评估与物理残差在重构总场）。
-SUPPORTED_PREDICTION_TARGETS = {"total", "scattered"}
+SUPPORTED_PREDICTION_TARGETS = {"total", "scattered", "scattered_ez"}
 
 # LR schedule 词汇表（issue #28）：none = 恒定 lr（默认，向后兼容）；
 # cosine = CosineAnnealingLR（lr -> min_lr，T_max=epochs）。
@@ -56,9 +56,10 @@ class DatasetConfig:
 @dataclass(frozen=True)
 class SplitConfig:
     strategy: str
-    test_incident_angle_min_deg: float
-    validation_fraction: float
-    seed: int
+    test_incident_angle_min_deg: float = 0.0
+    validation_fraction: float = 0.1
+    test_fraction: float = 0.0
+    seed: int = 42
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,14 @@ def _require(mapping: dict[str, Any], key: str, context: str) -> Any:
     return mapping[key]
 
 
+
+def _expected_out_channels(prediction_target: str) -> int:
+    """网络输出通道数：6 通道全场（total/scattered）或 2 通道 Ez（scattered_ez）。"""
+    if prediction_target == "scattered_ez":
+        return 2
+    return NUM_FIELD_CHANNELS
+
+
 def _validate_mask_exclusions(mask: MaskedPhysicsResidualConfig, context: str) -> None:
     """校验三组排除宽度非负；loss 与 metrics 共用，避免重复校验逻辑。"""
     for field_name in ("edge_exclusion_um", "source_exclusion_um", "interface_exclusion_um"):
@@ -183,8 +192,9 @@ def load_train_config(path: str | Path) -> TrainConfig:
     split_raw = _require(raw, "split", "split")
     split = SplitConfig(
         strategy=_require(split_raw, "strategy", "split"),
-        test_incident_angle_min_deg=float(_require(split_raw, "test_incident_angle_min_deg", "split")),
-        validation_fraction=float(_require(split_raw, "validation_fraction", "split")),
+        test_incident_angle_min_deg=float(split_raw.get("test_incident_angle_min_deg", 0.0)),
+        validation_fraction=float(split_raw.get("validation_fraction", 0.1)),
+        test_fraction=float(split_raw.get("test_fraction", 0.0)),
         seed=int(_require(split_raw, "seed", "split")),
     )
 
@@ -215,10 +225,10 @@ def load_train_config(path: str | Path) -> TrainConfig:
     physics_loss = loss_raw.get("physics_loss")
     if physics_loss is None:
         physics_loss = "none" if lambda_physics == 0.0 else "full_domain_curl"
-    if "masked_physics_residual" in loss_raw and physics_loss != "masked_curl":
+    if "masked_physics_residual" in loss_raw and physics_loss not in ("masked_curl", "masked_ez_wave"):
         raise ValueError(
             "loss.masked_physics_residual is only supported when "
-            "loss.physics_loss is masked_curl"
+            "loss.physics_loss is masked_curl or masked_ez_wave"
         )
     mask_raw = loss_raw.get("masked_physics_residual") or {}
     if not isinstance(mask_raw, dict):
@@ -328,16 +338,30 @@ def validate_train_config(config: TrainConfig) -> None:
             f"got {config.split.validation_fraction}"
         )
 
+    if config.split.strategy == "random_held_out":
+        if not (0.0 < config.split.test_fraction < 1.0):
+            raise ValueError(
+                "split.test_fraction must be in (0.0, 1.0) for "
+                f"random_held_out; got {config.split.test_fraction}"
+            )
+
     if config.model.in_channels != len(config.inputs.channels):
         raise ValueError(
             f"model.in_channels ({config.model.in_channels}) must match the number of "
             f"declared input channels ({len(config.inputs.channels)})"
         )
 
-    if config.model.out_channels != NUM_FIELD_CHANNELS:
+    expected_out_channels = _expected_out_channels(config.prediction_target)
+    if config.model.out_channels != expected_out_channels:
         raise ValueError(
-            "model.out_channels must be 6 to match the HDF5 field channel contract "
-            "(hx_real, hx_imag, hy_real, hy_imag, ez_real, ez_imag)"
+            f"model.out_channels must be {expected_out_channels} for "
+            f"prediction_target {config.prediction_target!r} "
+            "(6 for total/scattered full-field; 2 for scattered_ez Ez real/imag)"
+        )
+    if config.loss.physics_loss in ("ez_wave", "masked_ez_wave") and config.prediction_target != "scattered_ez":
+        raise ValueError(
+            f"physics_loss {config.loss.physics_loss!r} requires prediction_target "
+            "'scattered_ez' (Ez-only + Faraday derivation)"
         )
 
     if not config.outputs.run_root or not config.outputs.run_root.strip():

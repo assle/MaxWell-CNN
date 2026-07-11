@@ -16,15 +16,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import math
+
 import torch
 from torch.utils.data import DataLoader
 
 from maxwell_train.checkpoint import load_model_from_checkpoint
 from maxwell_train.config import TrainConfig
-from maxwell_train.fields import NUM_FIELD_CHANNELS
 from maxwell_train.losses import loss_components
 from maxwell_train.metrics import evaluate_split
-from maxwell_train.physics import build_clean_interior_mask
+from maxwell_train.physics import build_clean_interior_mask, reconstruct_total_from_ez
 from maxwell_train.standardization import FieldChannelStandardizer
 
 
@@ -71,8 +72,9 @@ class Evaluator:
         std = torch.as_tensor(self._standardizer.std, dtype=fields.dtype, device=fields.device)
         # std 下限与 FieldChannelStandardizer._STD_FLOOR 一致。
         std = std + 1e-12
+        num_channels = int(self._standardizer.num_channels)
         shape = [1] * fields.dim()
-        shape[-3] = NUM_FIELD_CHANNELS
+        shape[-3] = num_channels
         mean = mean.reshape(shape)
         std = std.reshape(shape)
         return fields * std + mean
@@ -81,13 +83,22 @@ class Evaluator:
         """把模型/目标（标准化空间）还原为 FDTD 原始尺度的总场。
 
         ``prediction_target == "total"``（默认，监督基线）时输出即总场，仅去标准化。
-        ``prediction_target == "scattered"``（ADR-0015）时网络预测散射场，须加上标定
-        入射场 ``incident``（raw 尺度 ``[B, 6, Ny, Nx]``）重构总场；评估指标与物理残差
-        都在此重构总场上算。变换可微，保留 autograd 图。
+        ``prediction_target == "scattered"``（ADR-0015）时网络预测 6 通道散射场，须加上
+        标定入射场 ``incident``（raw 尺度 ``[B, 6, Ny, Nx]``）重构总场。
+        ``prediction_target == "scattered_ez"``（issue #31）时网络预测 2 通道散射场 Ez，
+        由离散 Faraday 推导 H、与标定入射场 Ez 重构总场 6 通道；评估指标与物理残差都
+        在此重构总场上算。变换可微，保留 autograd 图。
         """
         raw = self.destandardize(fields_std)
-        if self._config.prediction_target == "scattered":
+        target = self._config.prediction_target
+        if target == "scattered":
             return raw + incident
+        if target == "scattered_ez":
+            omega = 2.0 * math.pi / self._wavelength_um
+            incident_ez = incident[:, 4:6]  # [B, 2, Ny, Nx] 标定入射场 Ez
+            return reconstruct_total_from_ez(
+                raw, incident_ez, omega=omega, resolution=self._resolution
+            )
         return raw
 
     def compute_loss(
@@ -133,7 +144,7 @@ class Evaluator:
         loss_mask = self._config.loss.masked_physics_residual
         if metrics_mask.enabled:
             mask_config = metrics_mask
-        elif self._config.loss.physics_loss == "masked_curl":
+        elif self._config.loss.physics_loss in ("masked_curl", "masked_ez_wave"):
             mask_config = loss_mask
         else:
             return None

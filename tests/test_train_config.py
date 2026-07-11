@@ -539,7 +539,7 @@ def test_supported_channel_and_model_vocabularies():
         "incident_hy_imag",
     }
     assert SUPPORTED_MODEL_NAMES == {"unet"}
-    assert SUPPORTED_PHYSICS_LOSSES == {"none", "full_domain_curl", "masked_curl"}
+    assert SUPPORTED_PHYSICS_LOSSES == {"none", "full_domain_curl", "masked_curl", "ez_wave", "masked_ez_wave"}
 
 
 def test_masked_physics_loss_defaults_clean_interior_widths(tmp_path: Path):

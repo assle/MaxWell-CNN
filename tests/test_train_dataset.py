@@ -208,3 +208,48 @@ def test_loader_does_not_import_meep_backend():
 
     meep_imports = [name for name in imports if "meep" in name.lower()]
     assert not meep_imports, f"train dataset imports meep backend: {meep_imports}"
+
+
+def test_bulk_case_ids_match_per_row(tmp_path: Path):
+    fixture = tmp_path / "ds.h5"
+    _write_fixture(fixture, n_cases=4, ny=6, nx=8)
+
+    dataset = HDF5FieldDataset(fixture)
+    per_row = np.array([dataset[i].case_id for i in range(len(dataset))], dtype=np.int64)
+    np.testing.assert_array_equal(dataset.case_ids(), per_row)
+
+
+def test_bulk_incident_angles_match_per_row(tmp_path: Path):
+    fixture = tmp_path / "ds.h5"
+    _write_fixture(fixture, n_cases=4, ny=6, nx=8)
+
+    dataset = HDF5FieldDataset(fixture)
+    per_row = np.array(
+        [dataset[i].incident_angle_deg for i in range(len(dataset))], dtype=np.float64
+    )
+    np.testing.assert_allclose(dataset.incident_angles(), per_row)
+    # wavelengths() too, while we're here.
+    per_row_wl = np.array([dataset[i].wavelength_um for i in range(len(dataset))], dtype=np.float64)
+    np.testing.assert_allclose(dataset.wavelengths(), per_row_wl)
+
+
+def test_read_all_rows_matches_getitem(tmp_path: Path):
+    """Bulk read_all_rows must reproduce per-row __getitem__ exactly."""
+    fixture = tmp_path / "ds.h5"
+    _write_fixture(fixture, n_cases=4, ny=6, nx=8)
+
+    dataset = HDF5FieldDataset(fixture)
+    bulk = dataset.read_all_rows()
+    assert len(bulk) == len(dataset)
+
+    for i, row in enumerate(bulk):
+        ref = dataset[i]
+        assert row.case_id == ref.case_id
+        assert row.wavelength_um == pytest.approx(ref.wavelength_um)
+        assert row.incident_angle_deg == pytest.approx(ref.incident_angle_deg)
+        np.testing.assert_array_equal(row.epsilon, ref.epsilon)
+        np.testing.assert_array_equal(row.fields, ref.fields)
+        # Every param value must match (covers numeric + string decoding).
+        for group in ref.params:
+            for key in ref.params[group]:
+                assert row.params[group][key] == ref.params[group][key], (group, key)

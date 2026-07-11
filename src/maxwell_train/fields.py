@@ -28,3 +28,8 @@ FIELD_COMPONENT_ORDER: tuple[str, ...] = (
 # field channel 数量，等于 len(FIELD_COMPONENT_ORDER)。
 # 集中定义，避免魔法数 6 散落在 dataset / standardization / metrics / config 中。
 NUM_FIELD_CHANNELS = len(FIELD_COMPONENT_ORDER)
+
+
+# 散射场 Ez（2 通道）预测目标（issue #31）的通道顺序与数量。
+EZ_FIELD_COMPONENT_ORDER: tuple[str, ...] = ("ez_real", "ez_imag")
+NUM_EZ_CHANNELS = len(EZ_FIELD_COMPONENT_ORDER)

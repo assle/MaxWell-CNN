@@ -176,14 +176,22 @@ def test_to_dict_is_json_serializable():
     np.testing.assert_allclose(restored.mean, standardizer.mean)
 
 
-def test_fit_rejects_wrong_channel_count():
-    bad = np.random.default_rng(0).normal(size=(4, 5, 6, 8)).astype(np.float32)  # 5 channels
+def test_fit_infers_channel_count():
+    # Generalized (issue #31): standardizer infers channel count from data, so a
+    # 2-channel Ez target is fittable just like the 6-channel full-field target.
+    two = np.random.default_rng(0).normal(size=(4, 2, 6, 8)).astype(np.float32)
+    std2 = FieldChannelStandardizer.fit(two)
+    assert std2.num_channels == 2
+    assert std2.mean.shape == (2,)
 
-    with pytest.raises(ValueError, match="6"):
-        FieldChannelStandardizer.fit(bad)
+    six = _make_fields()
+    std6 = FieldChannelStandardizer.fit(six)
+    assert std6.num_channels == 6
+    # 6-channel default order is the HDF5 field channel order.
+    assert std6.field_component_order == FIELD_COMPONENT_ORDER
 
 
-def test_transform_rejects_wrong_channel_count():
+def test_transform_rejects_mismatched_channel_count():
     fields = _make_fields()
     standardizer = FieldChannelStandardizer.fit(fields)
 
@@ -193,10 +201,10 @@ def test_transform_rejects_wrong_channel_count():
         standardizer.transform(bad)
 
 
-def test_from_dict_rejects_wrong_channel_count():
-    with pytest.raises(ValueError, match="6"):
+def test_from_dict_rejects_mismatched_lengths():
+    with pytest.raises(ValueError, match="same length"):
         FieldChannelStandardizer.from_dict(
-            {"mean": [0.0, 1.0, 2.0], "std": [1.0, 1.0, 1.0]}
+            {"mean": [0.0, 1.0, 2.0, 3.0], "std": [1.0, 1.0, 1.0]}
         )
 
 

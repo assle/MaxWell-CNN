@@ -25,13 +25,14 @@ from torch.utils.data import DataLoader, TensorDataset
 from maxwell_train.checkpoint import save_checkpoint
 from maxwell_train.config import TrainConfig, load_train_config
 from maxwell_train.dataset import HDF5FieldDataset
+from maxwell_train.dataset import DatasetRow
 from maxwell_train.evaluation import Evaluator
 from maxwell_train.experiment import TrainingRun
 from maxwell_train.input_channels import build_input_channels
 from maxwell_train.models.unet import UNet
 from maxwell_train.standardization import FieldChannelStandardizer
 from maxwell_train.splits import build_split
-from maxwell_train.target import calibrated_incident_for_row, scattered_fields
+from maxwell_train.target import calibrated_incident_for_row, scattered_ez_fields, scattered_fields
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -64,7 +65,7 @@ def _select_training_device() -> torch.device:
 
 
 def _materialize_split(
-    dataset: HDF5FieldDataset,
+    rows_by_case_id: dict[int, DatasetRow],
     case_ids: np.ndarray,
     channels: list[str],
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, int]:
@@ -76,7 +77,7 @@ def _materialize_split(
     尺度的解析入射场先验（ADR-0015），用于散射场拆分与总场重构；训练侧不 import
     Meep（ADR-0005）。数据集定形，所有 case 共享同一网格。
     """
-    rows = [dataset[int(cid)] for cid in case_ids]
+    rows = [rows_by_case_id[int(cid)] for cid in case_ids]
     inputs = np.stack([build_input_channels(r, channels=channels) for r in rows], axis=0)
     fields = np.stack([r.fields for r in rows], axis=0)
     epsilon = np.stack([r.epsilon for r in rows], axis=0)
@@ -135,27 +136,33 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
     channels = list(config.inputs.channels)
 
     with HDF5FieldDataset(config.dataset.path) as dataset:
-        case_ids = np.array([dataset[i].case_id for i in range(len(dataset))], dtype=np.int64)
-        angles = np.array(
-            [dataset[i].incident_angle_deg for i in range(len(dataset))], dtype=np.float64
-        )
+        case_ids = dataset.case_ids().astype(np.int64)
+        angles = dataset.incident_angles().astype(np.float64)
         split = build_split(case_ids=case_ids, incident_angle_deg=angles, split=config.split)
 
+        # Bulk-read all cases once (efficient single HDF5 pass) and index by
+        # case_id, instead of slow per-slab __getitem__ reads repeated per split.
+        rows_by_case_id = {row.case_id: row for row in dataset.read_all_rows()}
+
         train_in, train_fields, train_eps, train_source_x, train_incident, wavelength_um, resolution = _materialize_split(
-            dataset, split.train, channels
+            rows_by_case_id, split.train, channels
         )
         if len(split.validation) > 0:
             val_in, val_fields, val_eps, val_source_x, val_incident, _, _ = _materialize_split(
-                dataset, split.validation, channels
+                rows_by_case_id, split.validation, channels
             )
         else:
             val_in = val_fields = val_eps = val_source_x = val_incident = None
         if len(split.test) > 0:
             test_in, test_fields, test_eps, test_source_x, test_incident, _, _ = _materialize_split(
-                dataset, split.test, channels
+                rows_by_case_id, split.test, channels
             )
         else:
             test_in = test_fields = test_eps = test_source_x = test_incident = None
+
+        # Bulk row data is no longer needed: np.stack in _materialize_split copies
+        # into independent tensors, so the underlying views can be released.
+        del rows_by_case_id
 
         # 仅在 train split 上拟合标准化（不泄漏 val/test）。散射场目标（ADR-0015）下，
         # 标准化在散射场（总场 − 标定入射场）上拟合，把优化压力集中到透镜扰动。
@@ -164,10 +171,16 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
         def _target_raw_np(fields_np: np.ndarray, incident_np: np.ndarray) -> np.ndarray:
             if prediction_target == "scattered":
                 return scattered_fields(fields_np, incident_np)
+            if prediction_target == "scattered_ez":
+                return scattered_ez_fields(fields_np, incident_np)
             return np.asarray(fields_np, dtype=np.float32)
 
+        from maxwell_train.fields import EZ_FIELD_COMPONENT_ORDER
+
         standardizer = FieldChannelStandardizer.fit(
-            _target_raw_np(train_fields.numpy(), train_incident.numpy())
+            _target_raw_np(train_fields.numpy(), train_incident.numpy()),
+            field_component_order=EZ_FIELD_COMPONENT_ORDER
+            if prediction_target == "scattered_ez" else None,
         )
 
         # Evaluator 持有物理上下文一次，后续评估 / 掩膜构造复用同一实例（架构 #1，Shape A）。

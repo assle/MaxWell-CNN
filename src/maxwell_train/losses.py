@@ -18,7 +18,12 @@ from __future__ import annotations
 import torch
 
 from maxwell_train.config import SUPPORTED_PHYSICS_LOSSES
-from maxwell_train.physics import masked_maxwell_curl_residual, maxwell_curl_residual
+from maxwell_train.physics import (
+    masked_ez_wave_residual,
+    masked_maxwell_curl_residual,
+    ez_wave_residual,
+    maxwell_curl_residual,
+)
 
 
 def supervised_field_loss(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -115,10 +120,27 @@ def loss_components(
             wavelength_um=wavelength_um,
             resolution=resolution,
         )
-    else:
+    elif physics_loss == "masked_curl":
         if clean_interior_mask is None:
             raise ValueError("clean_interior_mask is required for masked_curl loss")
         physics_term = masked_maxwell_curl_residual(
+            physics_fields,
+            epsilon=epsilon,
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+            mask=clean_interior_mask,
+        )
+    elif physics_loss == "ez_wave":
+        physics_term = ez_wave_residual(
+            physics_fields,
+            epsilon=epsilon,
+            wavelength_um=wavelength_um,
+            resolution=resolution,
+        )
+    else:  # masked_ez_wave
+        if clean_interior_mask is None:
+            raise ValueError("clean_interior_mask is required for masked_ez_wave loss")
+        physics_term = masked_ez_wave_residual(
             physics_fields,
             epsilon=epsilon,
             wavelength_um=wavelength_um,

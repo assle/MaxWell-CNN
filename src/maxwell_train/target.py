@@ -87,3 +87,31 @@ def calibrated_incident_for_row(row: DatasetRow) -> np.ndarray:
     prior = incident_field_prior_fields(row)
     beta = fit_incident_calibration(prior, row.fields)
     return calibrated_incident_fields(prior, beta)
+
+
+# 散射场 Ez（2 通道）目标：issue #31 Ez 预测 + Faraday 推导结构改造。
+# 网络只预测散射场 Ez（ez_real, ez_imag），由离散 Faraday 推导 Hx/Hy。
+_EZ_REAL, _EZ_IMAG = 4, 5
+
+
+def scattered_ez_fields(total_fields: np.ndarray, calibrated_incident: np.ndarray) -> np.ndarray:
+    """散射场 Ez（2 通道）= 总场 Ez − 标定入射场 Ez。
+
+    ``total_fields`` / ``calibrated_incident`` 为 ``[6, Ny, Nx]``（或带 batch 前导）
+    实场；取 Ez 通道（索引 4/5）逐通道相减，返回 ``[..., 2, Ny, Nx]`` float32。
+    标定入射场沿用既有 :func:`calibrated_incident_for_row`（β 逐 case 三分量最小二乘，
+    ADR-0015；Ez 模式只用其 Ez 通道，H 通道由 Faraday 推导、不使用先验 H）。
+    """
+    total = np.asarray(total_fields, dtype=np.float32)
+    incident = np.asarray(calibrated_incident, dtype=np.float32)
+    return total[..., _EZ_REAL:_EZ_IMAG + 1, :, :] - incident[..., _EZ_REAL:_EZ_IMAG + 1, :, :]
+
+
+def calibrated_incident_ez_for_row(row: DatasetRow) -> np.ndarray:
+    """单 case 的标定入射场 Ez（2 通道），用于 Ez 模式总场重构。
+
+    返回 ``[2, Ny, Nx]`` float32（ez_real, ez_imag）= ``beta * incident_Ez_prior``。
+    β 从该 case 三分量最小二乘拟合（与 6 通道模式同一 β，ADR-0015）。
+    """
+    cal = calibrated_incident_for_row(row)  # [6, Ny, Nx]
+    return cal[_EZ_REAL:_EZ_IMAG + 1, :, :].copy()

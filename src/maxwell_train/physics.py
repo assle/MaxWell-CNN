@@ -300,3 +300,247 @@ def _curl_residual_squared(
     # 三个 curl 关系上的 per-batch 均方幅度。
     residual_sq = (r_hx.abs() ** 2 + r_hy.abs() ** 2 + r_ez.abs() ** 2)
     return residual_sq
+
+
+# ---------------------------------------------------------------------------
+# issue #31：Ez 预测 + Faraday 推导结构改造
+#
+# WaveY-Net（arXiv:2203.01248）预测离面标量场、由 Yee 离散 Maxwell 定律推导其余
+# 分量，使耦合关系恒等满足。MaxWell-CNN 是其对偶：网络只预测散射场 Ez（2 实通道），
+# 由离散 Faraday 定律推导散射场 Hx/Hy。Maxwell 损失退化为预测 Ez 上的波方程残差
+# （Ampere 一致性），ε-aware。详见 ADR-0018。
+# ---------------------------------------------------------------------------
+
+
+def _central_diff_x_full(f: torch.Tensor, *, dx: float) -> torch.Tensor:
+    """沿 x 中心差分（内部 O(dx²)）+ 边界一阶（O(dx)），保持 ``[..., Ny, Nx]`` 全场尺寸。"""
+    if f.shape[-1] < 2:
+        raise ValueError(f"need at least 2 points along x; got {f.shape[-1]}")
+    out = torch.empty_like(f)
+    if f.shape[-1] >= 3:
+        out[..., 1:-1] = (f[..., 2:] - f[..., :-2]) / (2.0 * dx)
+    out[..., 0] = (f[..., 1] - f[..., 0]) / dx
+    out[..., -1] = (f[..., -1] - f[..., -2]) / dx
+    return out
+
+
+def _central_diff_y_full(f: torch.Tensor, *, dy: float) -> torch.Tensor:
+    """沿 y 中心差分（内部 O(dy²)）+ 边界一阶（O(dy)），保持 ``[..., Ny, Nx]`` 全场尺寸。"""
+    if f.shape[-2] < 2:
+        raise ValueError(f"need at least 2 points along y; got {f.shape[-2]}")
+    out = torch.empty_like(f)
+    if f.shape[-2] >= 3:
+        out[..., 1:-1, :] = (f[..., 2:, :] - f[..., :-2, :]) / (2.0 * dy)
+    out[..., 0, :] = (f[..., 1, :] - f[..., 0, :]) / dy
+    out[..., -1, :] = (f[..., -1, :] - f[..., -2, :]) / dy
+    return out
+
+
+def faraday_derive_h_from_ez(
+    ez: torch.Tensor,
+    *,
+    omega: float,
+    resolution: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """由复 Ez 经离散 Faraday 定律推导散射/总场 Hx、Hy（issue #31）。
+
+    Faraday（``exp(-i omega t)``、TMz、非磁性 ``mu = 1``）：
+
+        ∂Ez/∂y  =  i omega Hx   ->   Hx = (-i/omega) ∂Ez/∂y
+       -∂Ez/∂x  =  i omega Hy   ->   Hy =  (i/omega) ∂Ez/∂x
+
+    连续 Faraday 不含 ``epsilon``（Ez 与其一阶导在 TMz 介质界面处连续，故推导 ε-free）；
+    ε 的影响只进入二阶的波方程残差（:func:`ez_wave_residual`）。用中心差分（内部
+    ``O(dx^2)``、边界一阶）保持全场 ``[Ny, Nx]`` 尺寸，使推导出的 H 可直接用于总场
+    重构与评估。可微，保留 autograd 图。
+
+    ``ez`` 为复张量 ``[B, Ny, Nx]``（或 ``[Ny, Nx]``）；返回同形复 ``(hx, hy)``。
+    """
+    squeezed = False
+    if ez.dim() == 2:
+        ez = ez.unsqueeze(0)
+        squeezed = True
+    if ez.dim() != 3:
+        raise ValueError(f"ez must be [B, Ny, Nx] or [Ny, Nx]; got {ez.shape}")
+    if not ez.is_complex():
+        ez = ez.to(torch.complex64)
+    if resolution <= 0:
+        raise ValueError("resolution must be positive")
+    if omega == 0.0:
+        raise ValueError("omega must be non-zero")
+
+    dx = 1.0 / float(resolution)
+    omega = float(omega)
+    dEz_dy = _central_diff_y_full(ez, dy=dx)
+    dEz_dx = _central_diff_x_full(ez, dx=dx)
+    hx = (-1j / omega) * dEz_dy
+    hy = (1j / omega) * dEz_dx
+    if squeezed:
+        return hx.squeeze(0), hy.squeeze(0)
+    return hx, hy
+
+
+def _ez_wave_residual_squared(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+) -> torch.Tensor:
+    """公共 FD 内部上的逐格点平方波方程残差。
+
+    波方程（齐次、无源区）：``∇²Ez + omega² epsilon Ez = 0``，其中
+    ``omega = 2*pi/lambda``（Meep 归一化单位，空气 ``k0 = omega``）。残差 ε-aware
+    （逐格点 ``epsilon``），对应既有 Ampere curl residual（Faraday 已由构造恒等满足）。
+    """
+    dx = 1.0 / float(resolution)
+    omega = 2.0 * math.pi / float(wavelength_um)
+    _, _, ez = reconstruct_complex_fields(fields)
+    eps = epsilon.to(torch.complex64)
+
+    # 5-point Laplacian on interior [B, Ny-2, Nx-2]。
+    lap = (
+        ez[:, 2:, 1:-1] + ez[:, :-2, 1:-1]
+        + ez[:, 1:-1, 2:] + ez[:, 1:-1, :-2]
+        - 4.0 * ez[:, 1:-1, 1:-1]
+    ) / (dx * dx)
+    ez_int = ez[:, 1:-1, 1:-1]
+    eps_int = eps[:, 1:-1, 1:-1]
+    residual = lap + (omega ** 2) * eps_int * ez_int
+    return residual.abs() ** 2
+
+
+def ez_wave_residual(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+) -> torch.Tensor:
+    """预测 Ez 上的波方程残差（full-domain，issue #31 新物理标尺）。
+
+    输入 6 通道 ``fields``（仅 Ez 通道参与），``epsilon`` ``[B, Ny, Nx]``。返回每个
+    batch 元素的均方残差幅度 ``[B]``。真值 Ez 上近零（有效标尺，seam 3）。
+    """
+    squeezed = False
+    if fields.dim() == 3:
+        fields = fields.unsqueeze(0)
+        squeezed = True
+    if epsilon.dim() == 2:
+        epsilon = epsilon.unsqueeze(0)
+    if fields.shape[0] != epsilon.shape[0]:
+        raise ValueError(
+            f"batch mismatch: fields {fields.shape[0]} vs epsilon {epsilon.shape[0]}"
+        )
+    if fields.shape[-2:] != epsilon.shape[-2:]:
+        raise ValueError(
+            f"spatial mismatch: fields {fields.shape[-2:]} vs epsilon {epsilon.shape[-2:]}"
+        )
+    residual_sq = _ez_wave_residual_squared(
+        fields, epsilon=epsilon, wavelength_um=wavelength_um, resolution=resolution
+    )
+    per_batch = residual_sq.flatten(1).mean(dim=1)
+    if squeezed:
+        return per_batch.squeeze(0)
+    return per_batch
+
+
+def masked_ez_wave_residual(
+    fields: torch.Tensor,
+    *,
+    epsilon: torch.Tensor,
+    wavelength_um: float,
+    resolution: int,
+    mask: torch.Tensor,
+) -> torch.Tensor:
+    """仅在 clean-interior 掩膜点上聚合的 Ez 波方程残差（issue #31 物理损失）。"""
+    squeezed = False
+    if fields.dim() == 3:
+        fields = fields.unsqueeze(0)
+        squeezed = True
+    if epsilon.dim() == 2:
+        epsilon = epsilon.unsqueeze(0)
+    if mask.dim() == 2:
+        mask = mask.unsqueeze(0)
+    if fields.shape[0] != epsilon.shape[0]:
+        raise ValueError(
+            f"batch mismatch: fields {fields.shape[0]} vs epsilon {epsilon.shape[0]}"
+        )
+    if fields.shape[-2:] != epsilon.shape[-2:]:
+        raise ValueError(
+            f"spatial mismatch: fields {fields.shape[-2:]} vs epsilon {epsilon.shape[-2:]}"
+        )
+    if mask.shape != epsilon.shape:
+        raise ValueError(f"mask {mask.shape} and epsilon {epsilon.shape} must match")
+
+    residual_sq = _ez_wave_residual_squared(
+        fields, epsilon=epsilon, wavelength_um=wavelength_um, resolution=resolution
+    )
+    interior_mask = mask[:, 1:-1, 1:-1].to(dtype=torch.bool, device=residual_sq.device)
+    if interior_mask.shape != residual_sq.shape:
+        raise ValueError(
+            f"cropped mask {interior_mask.shape} and residual {residual_sq.shape} must match"
+        )
+    valid_counts = interior_mask.flatten(1).sum(dim=1)
+    if bool((valid_counts == 0).any()):
+        raise ValueError("clean-interior mask has no valid wave-equation residual points")
+    masked_sum = (residual_sq * interior_mask).flatten(1).sum(dim=1)
+    per_batch = masked_sum / valid_counts.to(dtype=residual_sq.dtype)
+    if squeezed:
+        return per_batch.squeeze(0)
+    return per_batch
+
+
+def reconstruct_total_from_ez(
+    scattered_ez: torch.Tensor,
+    calibrated_incident_ez: torch.Tensor,
+    *,
+    omega: float,
+    resolution: int,
+) -> torch.Tensor:
+    """由预测散射场 Ez + 标定入射场 Ez 重构总场 6 通道（issue #31）。
+
+    ``total_Ez = scattered_Ez + calibrated_incident_Ez``（复数相加）；
+    ``total_Hx/Hy`` 由 ``total_Ez`` 经离散 Faraday 推导（:func:`faraday_derive_h_from_ez`），
+    使 Faraday 耦合由构造恒等满足。入射场 H 先验与 Faraday 推导用同一离散约定
+    （user story 10）：因 Faraday 线性，``Faraday(scattered_Ez) + Faraday(incident_Ez)
+    = Faraday(total_Ez)``，故直接在 total_Ez 上推导即自洽，无需分别推导再加。
+
+    ``scattered_ez`` / ``calibrated_incident_ez`` 为 2 通道实场 ``[B, 2, Ny, Nx]``
+    （或 ``[2, Ny, Nx]``，ez_real, ez_imag）。返回 ``[B, 6, Ny, Nx]`` 实场
+    （hx_re, hx_im, hy_re, hy_im, ez_re, ez_im）。可微，保留 autograd 图。
+    """
+    squeezed = False
+    if scattered_ez.dim() == 3:
+        scattered_ez = scattered_ez.unsqueeze(0)
+        squeezed = True
+    if calibrated_incident_ez.dim() == 3:
+        calibrated_incident_ez = calibrated_incident_ez.unsqueeze(0)
+    if scattered_ez.shape[-3] != 2 or calibrated_incident_ez.shape[-3] != 2:
+        raise ValueError(
+            "scattered_ez and calibrated_incident_ez must have 2 channels "
+            f"(ez_real, ez_imag); got {scattered_ez.shape} and {calibrated_incident_ez.shape}"
+        )
+    if scattered_ez.shape != calibrated_incident_ez.shape:
+        raise ValueError(
+            f"scattered_ez {scattered_ez.shape} and calibrated_incident_ez "
+            f"{calibrated_incident_ez.shape} must match"
+        )
+
+    sc_ez_c = torch.complex(scattered_ez[:, 0], scattered_ez[:, 1])
+    inc_ez_c = torch.complex(calibrated_incident_ez[:, 0], calibrated_incident_ez[:, 1])
+    total_ez = sc_ez_c + inc_ez_c
+    total_hx, total_hy = faraday_derive_h_from_ez(
+        total_ez, omega=omega, resolution=resolution
+    )
+    out = torch.stack(
+        [
+            total_hx.real, total_hx.imag,
+            total_hy.real, total_hy.imag,
+            total_ez.real, total_ez.imag,
+        ],
+        dim=1,
+    ).to(torch.float32)
+    if squeezed:
+        return out.squeeze(0)
+    return out
