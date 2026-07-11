@@ -74,6 +74,7 @@ def _write_tiny_config(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    out_channels: int = 6,
     lr_schedule: str | None = None,
     lr_schedule_min_lr: float | None = None,
 ) -> None:
@@ -83,7 +84,7 @@ def _write_tiny_config(
     ]
     if physics_loss is not None:
         loss_parts.append(f"physics_loss: {physics_loss}")
-    if physics_loss == "masked_curl":
+    if physics_loss in ("masked_curl", "masked_ez_wave"):
         loss_parts.extend(
             [
                 "masked_physics_residual:",
@@ -142,7 +143,7 @@ def _write_tiny_config(
             model:
               name: unet
               in_channels: 6
-              out_channels: 6
+              out_channels: {out_channels}
               base_channels: 4
               depth: 2
 
@@ -186,6 +187,30 @@ def test_scattered_target_training_run_evaluates_on_total(tmp_path: Path):
     assert manifest["status"] == "completed"
 
 
+def test_scattered_ez_training_run_evaluates_on_total(tmp_path):
+    """issue #31: scattered_ez（Ez 预测 + Faraday 推导）训练完成、产出 6 通道重构总场指标。"""
+    run_dir = _run_training(
+        tmp_path,
+        prediction_target="scattered_ez",
+        physics_loss="masked_ez_wave",
+        lambda_physics=1e-4,
+        epochs=1,
+    )
+
+    rows = _read_metrics_jsonl(run_dir / "metrics.jsonl")
+    assert rows
+    for row in rows:
+        # 评估在 Faraday 重构的 6 通道总场上算，relative_field_error 必须有限。
+        assert row["relative_field_error_median"] is not None
+        assert np.isfinite(row["relative_field_error_median"])
+        # Ez 模式物理损失为 masked_ez_wave，应非负有限。
+        assert row["physics_loss"] is None or np.isfinite(row["physics_loss"])
+    assert (run_dir / "summary.json").is_file()
+    assert (run_dir / "checkpoints" / "final.pt").is_file()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+
+
 def test_help_parses_config_flag():
     result = subprocess.run(
         [sys.executable, "-m", "maxwell_train.train", "--help"],
@@ -213,9 +238,12 @@ def _run_training(
     plot: bool = False,
     masked_residual_metrics: bool = False,
     prediction_target: str = "total",
+    out_channels: int | None = None,
     lr_schedule: str | None = None,
     lr_schedule_min_lr: float | None = None,
 ) -> Path:
+    if out_channels is None:
+        out_channels = 2 if prediction_target == "scattered_ez" else 6
     fixture = tmp_path / "tiny.h5"
     _write_fixture(fixture, n_cases=8, ny=12, nx=16)
     config_path = tmp_path / "tiny_train.yaml"
@@ -231,6 +259,7 @@ def _run_training(
         plot=plot,
         masked_residual_metrics=masked_residual_metrics,
         prediction_target=prediction_target,
+        out_channels=out_channels,
         lr_schedule=lr_schedule,
         lr_schedule_min_lr=lr_schedule_min_lr,
     )
@@ -773,3 +802,101 @@ def test_metric_rows_record_learning_rate(tmp_path: Path):
         assert "learning_rate" in row
         assert np.isfinite(row["learning_rate"])
         assert row["learning_rate"] > 0
+
+
+def _write_repeated_angle_fixture(path: Path, *, n_cases: int = 12, ny: int = 12, nx: int = 16) -> None:
+    """Fixture with repeated angles so random_held_out can stratify into a non-empty test."""
+    rng = np.random.default_rng(0)
+    angles = np.tile(np.array([0.0, 20.0, 45.0, 70.0], dtype=np.float32), n_cases // 4 + 1)[:n_cases]
+    with h5py.File(path, "w") as h5:
+        h5.create_dataset("case_id", data=np.arange(n_cases, dtype=np.int64))
+        h5.create_dataset("epsilon", data=rng.random((n_cases, ny, nx)).astype(np.float32))
+        h5.create_dataset("fields", data=rng.random((n_cases, 6, ny, nx)).astype(np.float32))
+        h5.create_dataset("wavelength_um", data=np.full(n_cases, 1.0, dtype=np.float32))
+        h5.create_dataset("incident_angle_deg", data=angles)
+        sim_params = {
+            "domain_size_x_um": np.full(n_cases, 12.0, dtype=np.float32),
+            "domain_size_y_um": np.full(n_cases, 8.0, dtype=np.float32),
+            "resolution": np.full(n_cases, 20, dtype=np.int32),
+            "pml_thickness_um": np.full(n_cases, 1.0, dtype=np.float32),
+            "simulation_time": np.full(n_cases, 200.0, dtype=np.float32),
+            "source_position_x_um": np.full(n_cases, -4.5, dtype=np.float32),
+            "source_position_y_um": np.zeros(n_cases, dtype=np.float32),
+            "monitor_type": np.asarray(["full_domain"] * n_cases, dtype=h5py.string_dtype(encoding="utf-8")),
+        }
+        for name, params in (("simulation_params", sim_params),):
+            group = h5.create_group(name)
+            for key, value in params.items():
+                group.create_dataset(key, data=value)
+        h5.attrs["field_component_order"] = ",".join(FIELD_COMPONENT_ORDER)
+
+
+def test_random_held_out_split_training_run(tmp_path: Path):
+    """issue #31: random_held_out 切分训练完成、test 跨全角度非空、summary 含 test 结果。"""
+    fixture = tmp_path / "repeated.h5"
+    _write_repeated_angle_fixture(fixture, n_cases=12)
+    config_path = tmp_path / "rh_train.yaml"
+    run_root = tmp_path / "runs"
+    config_path.write_text(
+        dedent(
+            f"""
+            dataset:
+              path: {fixture}
+
+            prediction_target: scattered
+
+            split:
+              strategy: random_held_out
+              test_fraction: 0.34
+              validation_fraction: 0.25
+              seed: 42
+
+            inputs:
+              channels:
+                - epsilon
+                - wavelength
+                - sin_incident_angle
+                - cos_incident_angle
+                - incident_ez_real
+                - incident_ez_imag
+
+            model:
+              name: unet
+              in_channels: 6
+              out_channels: 6
+              base_channels: 4
+              depth: 2
+
+            training:
+              batch_size: 2
+              learning_rate: 0.001
+              epochs: 1
+              seed: 42
+
+            loss:
+              lambda_data: 1.0
+              lambda_physics: 0.0
+
+            outputs:
+              run_root: {run_root}
+              run_label: rh_test
+              plot: false
+              dataset_hash: false
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    train_module.main(["--config", str(config_path)])
+    run_dirs = [p for p in run_root.iterdir() if p.is_dir()]
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    # random_held_out 产生跨全角度的非空 test。
+    assert summary["test_cases"] > 0
+    assert summary["validation_cases"] > 0
+    assert summary["train_cases"] > 0
+    assert summary["train_cases"] + summary["validation_cases"] + summary["test_cases"] == 12
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["status"] == "completed"

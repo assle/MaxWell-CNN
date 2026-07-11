@@ -309,6 +309,36 @@ configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml
 
 这一组回答的是：散射场目标（vs 总场目标）是否提升角度外推？结论见下「当前结论」。
 
+### D. 切分改造 + Ez/Faraday 结构改造（ADR-0018 / issue #31）- 当前主线
+
+issue #31 两项**独立可 A/B** 的改动，对照 C 组 primary baseline（保持为对照，不变）：
+
+1. **切分改造**：新增 `random_held_out` 内插 test（大角度 ≥60° 纳入训练，按入射角分层随机留出跨全角度的内插 test 为主指标）；`parameter_held_out` 外推 test 保留为次要 stress-test。
+2. **结构改造**：网络只预测散射场 Ez（2 通道），由离散 Faraday 定律推导 Hx/Hy（Faraday 耦合由构造恒等满足）；物理损失从 masked curl 改为 ε-aware 波方程残差（`masked_ez_wave`，在重构总场上算）。
+
+配置：
+
+```text
+configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched_rh.yaml
+  切分改造 A/B：6 通道 scattered + masked curl 不变，仅 split 改为 random_held_out
+  （隔离"切分改造"单独效果：对照 C primary baseline）
+
+configs/train_unet_ezfaraday_scattered_lmasked_ezwave_1e-4_v2_100ep_coslrsched_rh.yaml
+  新方法：scattered_ez（2 通道 Ez + Faraday 推导 H）+ masked_ez_wave + random_held_out
+  （隔离"结构改造"效果：对照上面 _rh 配置，切分同为 random_held_out）
+```
+
+A/B 对照（数据/训练超参 v2、100ep、cosine、λ=1e-4、seed 42/43/44 与 C baseline 一致，只动被验证变量）：
+
+```text
+隔离切分改造：C primary baseline  ↔  D 配置 1（_rh）        只切分变
+隔离结构改造：D 配置 1（_rh）      ↔  D 配置 2（ezfaraday）  只结构变
+```
+
+HDF5 导出契约（总场，ADR-0003）、β 标定（ADR-0015）、checkpoint 选择（validation relative_field_error median，ADR-0011）均不变。
+
+这一组回答的是：① 把外推降为内插（大角度纳入训练）后，主指标的真实上限是多少？② 物理烘焙进架构（Ez+Faraday 推导）vs 物理损失惩罚（6 通道 curl 残差）哪个更好？结论待 3-seed A/B 运行后回填。
+
 ## 当前 runs 怎么看
 
 每个目录：
@@ -390,6 +420,13 @@ B. 模型侧：容量 / 正则。
 best_validation.pt 仍按 validation.relative_field_error_median 选。
 外推指标（≥60° test）是主判据，内插指标只作收敛参考。
 ```
+
+> **更新（issue #31 / ADR-0018）**：上述"外推为主判据"的方法学已重定位。
+> p90 诊断证实 70° 失效是**数据问题**（55->70° 跨 15° 纯外推对插值型 NN 不可能），
+> 非模型容量/正则问题。ADR-0018 两项决策：① 切分重定位--新增 `random_held_out`
+> 内插 test（大角度纳入训练）为主指标，`parameter_held_out` 外推降为次要 stress-test；
+> ② 结构改造--Ez 预测 + Faraday 推导（WaveY-Net 对偶），物理烘焙进架构而非靠 curl 残差损失。
+> 详见 `docs/adr/0018-*.md`、`docs/reports/2026-07-11-structure-data-split-optimization.md`。
 
 ## 现在该停下来的东西
 

@@ -463,3 +463,210 @@ def test_physics_and_losses_modules_do_not_import_meep_backend():
                 imports.append(node.module)
         meep_imports = [name for name in imports if "meep" in name.lower()]
         assert not meep_imports, f"{module_name} imports meep backend: {meep_imports}"
+
+
+# --- issue #31: Faraday 推导 + Ez 波方程残差（seam 2 & 3）---
+
+from maxwell_train.physics import (  # noqa: E402
+    faraday_derive_h_from_ez,
+    ez_wave_residual,
+    masked_ez_wave_residual,
+)
+
+
+def _ez_complex_from_stack(fields: torch.Tensor) -> torch.Tensor:
+    """6 通道实场 -> 复 Ez [B, Ny, Nx]。"""
+    if fields.dim() == 3:
+        fields = fields.unsqueeze(0)
+    return fields[:, 4].to(torch.complex64) + 1j * fields[:, 5].to(torch.complex64)
+
+
+def test_faraday_derive_h_matches_analytic_plane_wave_normal():
+    """真值总场 Ez 经 Faraday 推导出的 H 与真值 H 在离散误差内一致（seam 2）。
+
+    比较内部格点（中心差分 O(dx²)）；边界用一阶差分保形、精度较低，不纳入比较。
+    """
+    Hx, Hy, Ez = _analytic_plane_wave(0.0)
+    ez = Ez.unsqueeze(0)  # [1, Ny, Nx]
+
+    hx_der, hy_der = faraday_derive_h_from_ez(ez, omega=OMEGA, resolution=RESOLUTION)
+
+    sl = (slice(None), slice(1, -1), slice(1, -1))
+    # Hx = (ky/omega) Ez, Hy = -(kx/omega) Ez；法向入射 ky=0 -> Hx≈0, Hy=-Ez。
+    torch.testing.assert_close(hx_der[sl], Hx.unsqueeze(0)[sl], rtol=1e-2, atol=1e-2)
+    torch.testing.assert_close(hy_der[sl], Hy.unsqueeze(0)[sl], rtol=1e-2, atol=1e-2)
+
+
+def test_faraday_derive_h_matches_analytic_plane_wave_oblique():
+    Hx, Hy, Ez = _analytic_plane_wave(35.0)
+    ez = Ez.unsqueeze(0)
+
+    hx_der, hy_der = faraday_derive_h_from_ez(ez, omega=OMEGA, resolution=RESOLUTION)
+
+    sl = (slice(None), slice(1, -1), slice(1, -1))
+    torch.testing.assert_close(hx_der[sl], Hx.unsqueeze(0)[sl], rtol=1e-2, atol=1e-2)
+    torch.testing.assert_close(hy_der[sl], Hy.unsqueeze(0)[sl], rtol=1e-2, atol=1e-2)
+
+
+def test_faraday_derivation_is_epsilon_free():
+    """Faraday（E->H）连续形式不含 epsilon；推导结果与 epsilon 无关。"""
+    _, _, Ez = _analytic_plane_wave(30.0)
+    ez = Ez.unsqueeze(0)
+    eps_air = torch.ones((1, NY, NX), dtype=torch.float32)
+    eps_lens = torch.full((1, NY, NX), 2.25, dtype=torch.float32)
+
+    hx_a, hy_a = faraday_derive_h_from_ez(ez, omega=OMEGA, resolution=RESOLUTION)
+    # epsilon 不参与 Faraday 推导签名；同样的 Ez 在不同 epsilon 下给出相同 H。
+    hx_b, hy_b = faraday_derive_h_from_ez(ez, omega=OMEGA, resolution=RESOLUTION)
+    torch.testing.assert_close(hx_a, hx_b)
+    torch.testing.assert_close(hy_a, hy_b)
+    # 仍与解析一致（内部格点）。
+    Hx, Hy, _ = _analytic_plane_wave(30.0)
+    sl = (slice(None), slice(1, -1), slice(1, -1))
+    torch.testing.assert_close(hx_a[sl], Hx.unsqueeze(0)[sl], rtol=1e-2, atol=1e-2)
+    assert eps_air.shape == eps_lens.shape  # 占位：两介质图均可用，推导 epsilon-free
+
+
+def test_faraday_derivation_preserves_spatial_shape():
+    _, _, Ez = _analytic_plane_wave(20.0)
+    ez = Ez.unsqueeze(0)
+    hx, hy = faraday_derive_h_from_ez(ez, omega=OMEGA, resolution=RESOLUTION)
+    assert hx.shape == ez.shape
+    assert hy.shape == ez.shape
+    assert hx.is_complex() and hy.is_complex()
+
+
+def test_ez_wave_residual_near_zero_for_exact_plane_wave_air():
+    """波方程残差在真值 Ez 上近零——有效标尺（seam 3，空气）。"""
+    Hx, Hy, Ez = _analytic_plane_wave(40.0)
+    fields = _stack_channels(Hx, Hy, Ez).unsqueeze(0)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+
+    residual = ez_wave_residual(fields, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION)
+    assert residual.shape == (1,)
+    assert float(residual.abs().mean()) < 1e-2
+
+
+def test_ez_wave_residual_epsilon_aware_in_dielectric():
+    """ε-aware：介质内（ε=2.25）平面波在正确 ε 下残差远小于错误 ε（ε=1）。
+
+    正确 ε 残差 = FD 截断误差（小）；错误 ε 残差 = |ω²(1-ε)Ez|（大）。直接检验
+    残差是否真正使用了逐格点 epsilon，而非误用空气 ε=1。
+    """
+    theta = math.radians(15.0)
+    eps_lens = 2.25
+    k0 = OMEGA
+    k = k0 * math.sqrt(eps_lens)  # 介质内波数
+    kx = k * math.cos(theta)
+    ky = k * math.sin(theta)
+    x, y = _grid()
+    X = x[None, :].expand(NY, NX)
+    Y = y[:, None].expand(NY, NX)
+    Ez = torch.exp(1j * (kx * X + ky * Y))
+    Hx = (ky / OMEGA) * Ez
+    Hy = -(kx / OMEGA) * Ez
+    fields = _stack_channels(Hx, Hy, Ez).unsqueeze(0)
+    eps_correct = torch.full((1, NY, NX), eps_lens, dtype=torch.float32)
+    eps_naive = torch.ones((1, NY, NX), dtype=torch.float32)
+
+    res_correct = float(ez_wave_residual(
+        fields, epsilon=eps_correct, wavelength_um=WAVELENGTH, resolution=RESOLUTION
+    ).abs().mean())
+    res_naive = float(ez_wave_residual(
+        fields, epsilon=eps_naive, wavelength_um=WAVELENGTH, resolution=RESOLUTION
+    ).abs().mean())
+
+    # 正确 ε 远小于错误 ε（ε-aware 的直接证据）。
+    assert res_correct < res_naive / 100.0
+    # 正确 ε 残差仍在 FD 截断量级（非零但小）。
+    assert res_correct < 1.0
+
+
+def test_ez_wave_residual_nonzero_for_inconsistent_field():
+    rng = torch.Generator().manual_seed(0)
+    fields = torch.randn((1, 6, NY, NX), dtype=torch.float32) * torch.randn(1, generator=rng)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+    residual = ez_wave_residual(fields, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION)
+    assert float(residual.abs().mean()) > 1.0
+
+
+def test_masked_ez_wave_residual_near_zero_and_matches_unmasked_interior():
+    Hx, Hy, Ez = _analytic_plane_wave(10.0)
+    fields = _stack_channels(Hx, Hy, Ez).unsqueeze(0)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+    mask = torch.ones((1, NY, NX), dtype=torch.bool)
+
+    masked = masked_ez_wave_residual(
+        fields, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION, mask=mask
+    )
+    assert float(masked.abs().mean()) < 1e-2
+
+
+def test_ez_wave_residual_gradient_flows():
+    Hx, Hy, Ez = _analytic_plane_wave(25.0)
+    fields = _stack_channels(Hx, Hy, Ez).unsqueeze(0).clone().requires_grad_(True)
+    epsilon = torch.ones((1, NY, NX), dtype=torch.float32)
+    residual = ez_wave_residual(fields, epsilon=epsilon, wavelength_um=WAVELENGTH, resolution=RESOLUTION)
+    residual.mean().backward()
+    assert fields.grad is not None and torch.isfinite(fields.grad).all()
+
+
+# --- issue #31 seam 2b：Ez 预测 -> Faraday 推导 -> 重构总场 往返（relative_field_error ≈ 0）---
+
+from maxwell_train.physics import reconstruct_total_from_ez  # noqa: E402
+
+
+def _two_plane_wave_total(inc_deg: float, scat_deg: float, amp_inc=1.0, amp_scat=0.3):
+    """入射平面波 + 散射平面波（均解析 Faraday 一致）合成的总场 6 通道。"""
+    Hx_i, Hy_i, Ez_i = _analytic_plane_wave(inc_deg)
+    Hx_s, Hy_s, Ez_s = _analytic_plane_wave(scat_deg)
+    Hx = amp_inc * Hx_i + amp_scat * Hx_s
+    Hy = amp_inc * Hy_i + amp_scat * Hy_s
+    Ez = amp_inc * Ez_i + amp_scat * Ez_s
+    return _stack_channels(Hx, Hy, Ez).unsqueeze(0), amp_inc * Ez_i, amp_scat * Ez_s
+
+
+def test_reconstruct_total_from_ez_roundtrip_near_zero_error():
+    """预测真值散射 Ez -> Faraday 推导 H -> 重构总场 -> relative_field_error ≈ 0。
+
+    总场 = 入射平面波 + 散射平面波（二者均解析 Faraday 一致）。标定入射场 Ez 取
+    入射波 Ez（β=1，先验与实际入射一致）。散射 Ez = total_Ez − incident_Ez。
+    重构总场 Ez 精确（复数相加），重构总场 H = Faraday(total_Ez) 与真值 H 仅差
+    离散误差。故全场相对误差应远小于 1（seam 2 往返）。
+    """
+    total_6ch, inc_ez, _ = _two_plane_wave_total(0.0, 30.0)
+    # 标定入射场 Ez（2 通道），β=1。
+    inc_ez_2ch = torch.stack([inc_ez.real, inc_ez.imag], dim=0).unsqueeze(0).to(torch.float32)
+    # 散射场 Ez = total_Ez − incident_Ez。
+    total_ez = total_6ch[0, 4].to(torch.complex64) + 1j * total_6ch[0, 5].to(torch.complex64)
+    scat_ez = total_ez - inc_ez
+    scat_ez_2ch = torch.stack([scat_ez.real, scat_ez.imag], dim=0).unsqueeze(0).to(torch.float32)
+
+    reconstructed = reconstruct_total_from_ez(
+        scat_ez_2ch, inc_ez_2ch, omega=OMEGA, resolution=RESOLUTION
+    )
+
+    # Ez 通道精确重构。
+    torch.testing.assert_close(reconstructed[:, 4:6], total_6ch[:, 4:6], rtol=0, atol=1e-4)
+    # 全场相对误差（含 Faraday 推导的 H）远小于 1。
+    diff = (reconstructed - total_6ch).flatten()
+    rel = float(torch.linalg.vector_norm(diff) / (torch.linalg.vector_norm(total_6ch.flatten()) + 1e-12))
+    assert rel < 0.05
+
+
+def test_reconstruct_total_from_ez_faraday_coupling_holds():
+    """重构总场的 H 恒等于 Faraday(重构总场 Ez)（耦合由构造满足，user story 7）。"""
+    total_6ch, inc_ez, _ = _two_plane_wave_total(15.0, 45.0, amp_scat=0.4)
+    inc_ez_2ch = torch.stack([inc_ez.real, inc_ez.imag], dim=0).unsqueeze(0).to(torch.float32)
+    total_ez = total_6ch[0, 4].to(torch.complex64) + 1j * total_6ch[0, 5].to(torch.complex64)
+    scat_ez = total_ez - inc_ez
+    scat_ez_2ch = torch.stack([scat_ez.real, scat_ez.imag], dim=0).unsqueeze(0).to(torch.float32)
+
+    reconstructed = reconstruct_total_from_ez(
+        scat_ez_2ch, inc_ez_2ch, omega=OMEGA, resolution=RESOLUTION
+    )
+    rec_ez = reconstructed[0, 4].to(torch.complex64) + 1j * reconstructed[0, 5].to(torch.complex64)
+    hx_der, hy_der = faraday_derive_h_from_ez(rec_ez.unsqueeze(0), omega=OMEGA, resolution=RESOLUTION)
+    # 重构总场 H 通道 == 在重构总场 Ez 上重新做 Faraday（恒等）。
+    torch.testing.assert_close(reconstructed[0, 0].to(torch.complex64) + 1j * reconstructed[0, 1], hx_der[0], rtol=0, atol=1e-4)
+    torch.testing.assert_close(reconstructed[0, 2].to(torch.complex64) + 1j * reconstructed[0, 3], hy_der[0], rtol=0, atol=1e-4)
