@@ -1,0 +1,52 @@
+dataset:
+  path: data/lens_sweep_v2.h5
+split:
+  strategy: parameter_held_out
+  test_incident_angle_min_deg: 60.0
+  validation_fraction: 0.1
+  seed: 42
+inputs:
+  channels:
+  - epsilon
+  - wavelength
+  - sin_incident_angle
+  - cos_incident_angle
+  - incident_ez_real
+  - incident_ez_imag
+  - incident_hx_real
+  - incident_hx_imag
+  - incident_hy_real
+  - incident_hy_imag
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 6
+  base_channels: 32
+  depth: 4
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 44
+  lr_schedule: cosine
+  lr_schedule_min_lr: 1.0e-05
+loss:
+  lambda_data: 1.0
+  lambda_physics: 0.0001
+  physics_loss: masked_curl
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+metrics:
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+    enabled: false
+outputs:
+  run_root: runs
+  run_label: heprior_scattered_masked_physics_sweep_lphys1e-4_v2_100ep_coslrsched
+  plot: true
+  dataset_hash: true
+prediction_target: scattered

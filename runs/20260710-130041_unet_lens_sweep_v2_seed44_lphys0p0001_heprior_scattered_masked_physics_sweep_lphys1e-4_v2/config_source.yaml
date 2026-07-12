@@ -1,0 +1,65 @@
+# U-Net 散射场预测目标 + 入射 H/E 先验 + masked 物理损失：lambda_physics = 1.0e-4
+#（primary baseline，ADR-0015 / ADR-0016）--加密 incident-angle 巩固版（issue #27）。
+#
+# 与 configs/train_unet_heprior_scattered_lmasked_1e-4.yaml（v1、20 epoch）的唯一差异：
+# 指向加密数据集 data/lens_sweep_v2.h5（26 个角度，0–55° step 2.5° + {60,65,70}°），
+# 训练 40 epoch（原 20）。学习率恒定 Adam 0.001（无 schedule）、batch 8，相对 A/B
+# （issue #26）只动 epoch 数与数据集版本。prediction_target / 物理损失 / 切分契约不变：
+# scattered 目标 + masked Maxwell curl、λ=1e-4；切分 parameter_held_out、
+# test_incident_angle_min_deg=60、validation_fraction=0.1、split.seed=42。
+# 网络预测散射场（导出总场 − beta 标定入射场先验）；监督损失与 FieldChannelStandardizer
+# 在散射场上拟合/计算；评估指标与物理残差在重构总场（散射 + 标定入射）上算。
+# training.seed=42 锚定与 A/B 的同 seed 对照；seed 43/44 用
+# `python -m maxwell_train.train --config <本文件> --seed 43/44` 跑（split.seed 不变）。
+# 需先重生成 data/lens_sweep_v2.h5（相位坡度修正后的 amp_func，sim_time=200 已验证足够）。
+dataset:
+  path: data/lens_sweep_v2.h5
+
+prediction_target: scattered
+
+split:
+  strategy: parameter_held_out
+  test_incident_angle_min_deg: 60.0
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels:
+    - epsilon
+    - wavelength
+    - sin_incident_angle
+    - cos_incident_angle
+    - incident_ez_real
+    - incident_ez_imag
+    - incident_hx_real
+    - incident_hx_imag
+    - incident_hy_real
+    - incident_hy_imag
+
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 6
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 40
+  seed: 42
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 1.0e-4
+  physics_loss: masked_curl
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+
+outputs:
+  run_root: runs
+  run_label: heprior_scattered_masked_physics_sweep_lphys1e-4_v2
+  plot: true
+  dataset_hash: true

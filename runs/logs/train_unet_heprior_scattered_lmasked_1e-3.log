@@ -1,0 +1,25 @@
+Using training device: cuda
+Training run directory: runs/20260709-204010_unet_lens_sweep_v1_seed42_lphys0p001_heprior_scattered_masked_physics_sweep_lphys1e-3
+epoch 1/20: wrote train/validation metrics
+epoch 2/20: wrote train/validation metrics
+epoch 3/20: wrote train/validation metrics
+epoch 4/20: wrote train/validation metrics
+epoch 5/20: wrote train/validation metrics
+epoch 6/20: wrote train/validation metrics
+epoch 7/20: wrote train/validation metrics
+epoch 8/20: wrote train/validation metrics
+epoch 9/20: wrote train/validation metrics
+epoch 10/20: wrote train/validation metrics
+epoch 11/20: wrote train/validation metrics
+epoch 12/20: wrote train/validation metrics
+epoch 13/20: wrote train/validation metrics
+epoch 14/20: wrote train/validation metrics
+epoch 15/20: wrote train/validation metrics
+epoch 16/20: wrote train/validation metrics
+epoch 17/20: wrote train/validation metrics
+epoch 18/20: wrote train/validation metrics
+epoch 19/20: wrote train/validation metrics
+epoch 20/20: wrote train/validation metrics
+Wrote metrics: runs/20260709-204010_unet_lens_sweep_v1_seed42_lphys0p001_heprior_scattered_masked_physics_sweep_lphys1e-3/metrics.jsonl
+Wrote summary: runs/20260709-204010_unet_lens_sweep_v1_seed42_lphys0p001_heprior_scattered_masked_physics_sweep_lphys1e-3/summary.json
+Wrote plots: runs/20260709-204010_unet_lens_sweep_v1_seed42_lphys0p001_heprior_scattered_masked_physics_sweep_lphys1e-3/plots

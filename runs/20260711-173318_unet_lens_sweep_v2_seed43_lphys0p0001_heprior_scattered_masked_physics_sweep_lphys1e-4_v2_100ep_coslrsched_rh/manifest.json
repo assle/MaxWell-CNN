@@ -1,0 +1,28 @@
+{
+  "config": {
+    "resolved_path": "config_resolved.yaml",
+    "source_path": "config_source.yaml"
+  },
+  "dataset": {
+    "field_component_order": [
+      "hx_real",
+      "hx_imag",
+      "hy_real",
+      "hy_imag",
+      "ez_real",
+      "ez_imag"
+    ],
+    "file_size_bytes": 869963420,
+    "num_cases": 1560,
+    "path": "data/lens_sweep_v2.h5",
+    "sha256": "3eee7699b827ad3a20c89ef54f3c8314e56777f56fe4dee8ae75dc6797382f35"
+  },
+  "end_time": "2026-07-11T18:12:04",
+  "git": {
+    "commit": "bbf00662ac864ec4064ef6329a24dbc1f4199e3b",
+    "dirty": true
+  },
+  "run_id": "20260711-173318_unet_lens_sweep_v2_seed43_lphys0p0001_heprior_scattered_masked_physics_sweep_lphys1e-4_v2_100ep_coslrsched_rh",
+  "start_time": "2026-07-11T17:33:18",
+  "status": "completed"
+}

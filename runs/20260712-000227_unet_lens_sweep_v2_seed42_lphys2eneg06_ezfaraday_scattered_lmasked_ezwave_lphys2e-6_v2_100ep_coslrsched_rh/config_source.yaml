@@ -1,0 +1,67 @@
+# issue #32：λ 重标定后的 Ez/Faraday 结构改造配置。
+#
+# 与 D2（configs/train_unet_ezfaraday_scattered_lmasked_ezwave_1e-4_v2_100ep_coslrsched_rh.yaml）
+# 的唯一差异：lambda_physics 1e-4 -> 2e-6（scale-matched）。其余（数据 / 切分 / 模型 /
+# 训练超参 / Faraday 推导 / masked_ez_wave）完全一致。
+#
+# 依据（scripts/measure_residual_scale_ratio.py 实测，234 test cases）：
+#   - masked_curl 残差均值  ~1.252（D1 baseline 物理项尺度）
+#   - masked_ez_wave 残差均值 ~71.75（D2 物理项尺度）
+#   - 尺度比 wave/curl = 57.3
+#   - scale-matched λ = 1e-4 / 57.3 = 1.75e-6 ≈ 2e-6
+# 使 D2 物理/data 比从 ~230%（λ=1e-4 时物理主导）回到 baseline 的 ~3%（轻约束，
+# 设计意图），消除 issue #31 A/B 的 λ 混淆变量，做公平结构 A/B。
+# 详见 docs/reports/2026-07-11-ezfaraday-split-ablation-3seed.md 与 ADR-0018。
+dataset:
+  path: data/lens_sweep_v2.h5
+
+prediction_target: scattered_ez
+
+split:
+  strategy: random_held_out
+  test_fraction: 0.15
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels:
+    - epsilon
+    - wavelength
+    - sin_incident_angle
+    - cos_incident_angle
+    - incident_ez_real
+    - incident_ez_imag
+    - incident_hx_real
+    - incident_hx_imag
+    - incident_hy_real
+    - incident_hy_imag
+
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 2
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 42
+  lr_schedule: cosine
+  lr_schedule_min_lr: 1.0e-5
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 2.0e-6
+  physics_loss: masked_ez_wave
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+
+outputs:
+  run_root: runs
+  run_label: ezfaraday_scattered_lmasked_ezwave_lphys2e-6_v2_100ep_coslrsched_rh
+  plot: true
+  dataset_hash: true

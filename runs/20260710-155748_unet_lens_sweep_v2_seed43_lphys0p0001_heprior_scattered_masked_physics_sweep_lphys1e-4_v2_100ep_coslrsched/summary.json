@@ -1,0 +1,125 @@
+{
+  "best_validation": {
+    "epoch": 99,
+    "test": {
+      "data_loss": 0.4381542076235232,
+      "full_domain_physics_residual": 2.0874626636505127,
+      "masked_pred_residual": 1.076210379600525,
+      "masked_target_residual": 0.9532238245010376,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.7251653075218201,
+          "mean": 0.43588614852892027,
+          "median": 0.4410130977630615,
+          "p90": 0.718073046207428
+        },
+        "ez_real": {
+          "max": 0.7166998982429504,
+          "mean": 0.4337350337041749,
+          "median": 0.4331483244895935,
+          "p90": 0.7074751079082489
+        },
+        "hx_imag": {
+          "max": 0.6996073722839355,
+          "mean": 0.41053663765390713,
+          "median": 0.4178556203842163,
+          "p90": 0.6891255736351013
+        },
+        "hx_real": {
+          "max": 0.7222592830657959,
+          "mean": 0.42170884435375533,
+          "median": 0.4241752326488495,
+          "p90": 0.7175625681877136
+        },
+        "hy_imag": {
+          "max": 0.7699012756347656,
+          "mean": 0.5332660044233004,
+          "median": 0.5578017830848694,
+          "p90": 0.7578205406665802
+        },
+        "hy_real": {
+          "max": 0.774601399898529,
+          "mean": 0.5374235413140721,
+          "median": 0.5709039568901062,
+          "p90": 0.7630748510360718
+        }
+      },
+      "physics_loss": 1.0909918702167014,
+      "physics_residual": 2.0874626636505127,
+      "relative_field_error": 0.4453224539756775,
+      "relative_field_error_max": 0.720404326915741,
+      "relative_field_error_mean": 0.43991823146740594,
+      "relative_field_error_median": 0.4453224539756775,
+      "relative_field_error_p90": 0.7123029470443726,
+      "supervised_field_error": 0.1352074146270752,
+      "total_loss": 0.43826330744701886
+    },
+    "validation_relative_field_error_median": 0.034860070794820786
+  },
+  "device": "cuda",
+  "epochs": 100,
+  "final": {
+    "epoch": 100,
+    "test": {
+      "data_loss": 0.4315168689126554,
+      "full_domain_physics_residual": 2.0960958003997803,
+      "masked_pred_residual": 1.0705844163894653,
+      "masked_target_residual": 0.9532238245010376,
+      "per_channel_relative_field_error": {
+        "ez_imag": {
+          "max": 0.7127870917320251,
+          "mean": 0.4336130268871784,
+          "median": 0.44051748514175415,
+          "p90": 0.7045509696006775
+        },
+        "ez_real": {
+          "max": 0.7066230177879333,
+          "mean": 0.43160585107074845,
+          "median": 0.4321829378604889,
+          "p90": 0.6968686699867248
+        },
+        "hx_imag": {
+          "max": 0.6906341910362244,
+          "mean": 0.40776968581808937,
+          "median": 0.4162653088569641,
+          "p90": 0.6794970512390137
+        },
+        "hx_real": {
+          "max": 0.7098074555397034,
+          "mean": 0.4188474296695656,
+          "median": 0.4233223795890808,
+          "p90": 0.7042408049106598
+        },
+        "hy_imag": {
+          "max": 0.7547956705093384,
+          "mean": 0.5321982802616225,
+          "median": 0.5579205751419067,
+          "p90": 0.741649717092514
+        },
+        "hy_real": {
+          "max": 0.7558425068855286,
+          "mean": 0.5367584372560184,
+          "median": 0.5718579292297363,
+          "p90": 0.7436807036399842
+        }
+      },
+      "physics_loss": 1.0853605114895364,
+      "physics_residual": 2.0960958003997803,
+      "relative_field_error": 0.4445454180240631,
+      "relative_field_error_max": 0.7089213728904724,
+      "relative_field_error_mean": 0.4377285353011555,
+      "relative_field_error_median": 0.4445454180240631,
+      "relative_field_error_p90": 0.7000448286533356,
+      "supervised_field_error": 0.13424928486347198,
+      "total_loss": 0.4316254050835319
+    }
+  },
+  "final_learning_rate": 1e-05,
+  "lambda_data": 1.0,
+  "lambda_physics": 0.0001,
+  "lr_schedule": "cosine",
+  "lr_schedule_min_lr": 1e-05,
+  "test_cases": 180,
+  "train_cases": 1242,
+  "validation_cases": 138
+}

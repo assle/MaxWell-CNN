@@ -1,0 +1,71 @@
+# 结构改造 + 切分改造（issue #31 第二变量，新方法）：Ez 预测 + Faraday 推导 + 内插切分。
+#
+# 对照 canonical baseline（configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml，
+# scattered 6 通道 + masked curl + parameter_held_out 外推 test）与切分改造 A/B 配置
+#（configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched_rh.yaml，
+# 6 通道 + masked curl + random_held_out 内插 test），本配置同时改变结构与切分：
+#
+# - prediction_target: scattered_ez -- 网络只预测散射场 Ez（2 实通道），由离散 Faraday 定律
+#   推导散射场 Hx/Hy（Hx=(1/iω)∂Ez/∂y、Hy=-(1/iω)∂Ez/∂x），使 Faraday 耦合由构造恒等满足，
+#   而非靠损失惩罚（WaveY-Net arXiv:2203.01248 的对偶）。预测负担与谱偏置面从 6 通道降到 2 通道。
+# - model.out_channels: 2（散射场 Ez 实/虚）。通道标准化在散射场 Ez（2 通道）上拟合。
+# - loss.physics_loss: masked_ez_wave -- Maxwell 损失从三分量 curl residual 改为预测 Ez 上的
+#   波方程残差（∇²Ez + ω²ε Ez，ε-aware；Faraday 已由构造恒等满足），在重构总场上算（ADR-0015）。
+# - split: random_held_out -- 大角度（≥60°）纳入训练，主指标为跨全角度内插 test。
+# - 总场重构：total_Ez = scattered_Ez + β·incident_Ez；total_H = Faraday(total_Ez)
+#   （入射场 H 先验与 Faraday 推导用同一离散约定，散射/总场重构自洽）。
+# - β 标定、HDF5 导出契约、checkpoint 选择（validation relative_field_error median）均不变。
+# 详见 ADR-0018。
+dataset:
+  path: data/lens_sweep_v2.h5
+
+prediction_target: scattered_ez
+
+split:
+  strategy: random_held_out
+  test_fraction: 0.15
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels:
+    - epsilon
+    - wavelength
+    - sin_incident_angle
+    - cos_incident_angle
+    - incident_ez_real
+    - incident_ez_imag
+    - incident_hx_real
+    - incident_hx_imag
+    - incident_hy_real
+    - incident_hy_imag
+
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 2
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 42
+  lr_schedule: cosine
+  lr_schedule_min_lr: 1.0e-5
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 1.0e-4
+  physics_loss: masked_ez_wave
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+
+outputs:
+  run_root: runs
+  run_label: ezfaraday_scattered_lmasked_ezwave_lphys1e-4_v2_100ep_coslrsched_rh
+  plot: true
+  dataset_hash: true

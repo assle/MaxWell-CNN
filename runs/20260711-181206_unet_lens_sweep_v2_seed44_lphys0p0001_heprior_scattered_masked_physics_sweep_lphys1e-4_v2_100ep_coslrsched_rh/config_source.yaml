@@ -1,0 +1,62 @@
+# 切分改造 A/B（issue #31 第一变量）：6 通道 scattered + masked curl 模型不变，
+# 仅把切分从 parameter_held_out（外推 test）改为 random_held_out（跨全角度内插 test）。
+#
+# 与 canonical baseline（configs/train_unet_heprior_scattered_lmasked_1e-4_v2_100ep_coslrsched.yaml）
+# 的唯一差异：split.strategy = random_held_out（按 incident_angle_deg 分层随机留出内插 test，
+# 全部角度含 ≥60° 纳入训练；test 跨全角度、是内插而非外推）。数据 / 预测目标（scattered 6 通道）
+# / 模型（in 10 / out 6）/ 物理损失（masked curl、λ=1e-4）/ 训练（100ep + cosine）均不变。
+# 主指标从外推 test 重定位为内插 test（与文献对齐）；parameter_held_out 保留为次要 stress-test。
+# 与本配置对照可隔离"切分改造"的单独效果，再对照 ezfaraday 配置隔离"结构改造"效果。
+dataset:
+  path: data/lens_sweep_v2.h5
+
+prediction_target: scattered
+
+split:
+  strategy: random_held_out
+  test_fraction: 0.15
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels:
+    - epsilon
+    - wavelength
+    - sin_incident_angle
+    - cos_incident_angle
+    - incident_ez_real
+    - incident_ez_imag
+    - incident_hx_real
+    - incident_hx_imag
+    - incident_hy_real
+    - incident_hy_imag
+
+model:
+  name: unet
+  in_channels: 10
+  out_channels: 6
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 42
+  lr_schedule: cosine
+  lr_schedule_min_lr: 1.0e-5
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 1.0e-4
+  physics_loss: masked_curl
+  masked_physics_residual:
+    edge_exclusion_um: 0.1
+    source_exclusion_um: 0.3
+    interface_exclusion_um: 0.1
+
+outputs:
+  run_root: runs
+  run_label: heprior_scattered_masked_physics_sweep_lphys1e-4_v2_100ep_coslrsched_rh
+  plot: true
+  dataset_hash: true
