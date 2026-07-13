@@ -80,7 +80,13 @@ def main(argv: Sequence[str] | None = None) -> Path:
         angles = np.array(
             [dataset[i].incident_angle_deg for i in range(len(dataset))], dtype=np.float64
         )
-        split = build_split(case_ids=case_ids, incident_angle_deg=angles, split=config.split)
+        geometry_ids = dataset.geometry_ids()
+        split = build_split(
+            case_ids=case_ids,
+            incident_angle_deg=angles,
+            geometry_ids=geometry_ids,
+            split=config.split,
+        )
 
         (
             test_in,

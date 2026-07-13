@@ -20,6 +20,46 @@ _Avoid_: Manual case list, ad hoc batch
 左右两个曲面关于透镜中心对称的介质双凸透镜，口径定义可用的横向范围。
 _Avoid_: Lens block, circle lens, generic lens
 
+**Thirteen-pillar lens**:
+由 13 根并排的小柱组成的紧凑透镜形状；中间小柱最窄，向两侧对称地逐步变宽。不同仿真样本可改变最小宽度、最大宽度、小柱长度和小柱间距，但所有小柱仍使用项目既有的透镜材料，周围仍是空气。
+_Avoid_: Metal-substrate metalens, material-modified lens, symmetric biconvex lens
+
+**Pillar-width profile**:
+十三柱透镜中由最小宽度和最大宽度共同确定的左右对称宽度规则：中央小柱取最小宽度，越靠外越宽，最外侧两根取最大宽度，中央至外侧的每一步宽度增量相同；每根小柱的宽度不是随机抽取。
+_Avoid_: Random pillar widths, independent pillar sizing
+
+**Pillar length**:
+每根小柱沿光主要传播方向的相同长度。
+_Avoid_: Pillar width, array span
+
+**Fiber-end anchor**:
+十三根小柱共同的左侧起点，即光纤平整出光口所在的固定位置；小柱长度变化只向右侧延伸，固定高斯光源位于其左侧 0.2 微米。
+_Avoid_: Center-anchored pillars, variable source-to-pillar distance
+
+**Pillar pitch**:
+相邻两根小柱中心之间的相同距离，沿小柱排列方向测量。
+_Avoid_: Pillar width, random gap
+
+**Pillar gap**:
+相邻两根小柱的边缘之间保留的空气距离；它必须为正，避免两根小柱连接成一整块材料。
+_Avoid_: Pillar pitch, overlapping pillars
+
+**Pillar-array span**:
+从一侧最外小柱的外边缘到另一侧最外小柱的外边缘的完整排列宽度；它必须完整放在不含吸收边缘带的物理仿真区域内。
+_Avoid_: Pillar pitch, computational-cell height
+
+**Pillar geometry variant**:
+一套完整确定十三柱透镜形状的尺寸组合；同一变体在所有入射角下保持完全相同，只有光照条件改变。
+_Avoid_: Single pillar parameter, incident-angle case
+
+**Geometry-held-out split**:
+按完整小柱几何变体而非按单个仿真样本划分训练、验证和测试；三个组不共享任何几何变体。
+_Avoid_: Random case split, incident-angle-only split
+
+**Reproducible coverage sampling**:
+用固定随机种子在每个可变尺寸的允许范围内尽量均匀选取几何变体的方式；它同时保证相同配置可再次生成同一组有效光栅。
+_Avoid_: Unseeded random sampling, Cartesian sweep of every dimension
+
 **Aperture**:
 透镜沿 `y` 方向的完整通光口径，不是半口径，也不是沿 `x` 方向的厚度。
 _Avoid_: Radius, half aperture, lens thickness
@@ -68,6 +108,14 @@ _Avoid_: Rotation, source tilt, y-axis angle
 训练侧从 HDF5 中保存的 `incident_angle_deg` 派生出的入射角输入编码，推荐使用 `sin(angle)` 和 `cos(angle)` 两张 map，而不是直接使用角度值 map。
 _Avoid_: Raw angle map, rotation feature
 
+**Fixed fiber-exit illumination**:
+十三柱透镜数据集使用的单一光纤出射光照条件；它以中心最亮、向两侧平滑变暗的固定高斯光斑表示，不把入射角作为变化参数或模型输入。
+_Avoid_: Incident-angle sweep, plane-wave angle input
+
+**Mode-field diameter**:
+光纤出口处主要光斑的有效直径，不等同于光纤玻璃芯的物理直径；本项目在 1.55 微米波长下固定为 10.4 微米。
+_Avoid_: Fiber-core diameter, variable beam width
+
 **Incident field prior**:
 训练侧输入中表示背景入射平面波已知场分量的先验通道，与介电常数图和场数据使用同一个监视区域。
 _Avoid_: Incident label, scattered-field target, learned field correction
@@ -83,6 +131,10 @@ _Avoid_: Variable power, intensity label
 **Resolution**:
 `x` 和 `y` 两个方向上每微米的网格像素数；网格间距为 `dx = dy = 1 / resolution` 微米。
 _Avoid_: Grid spacing, pixel size
+
+**Resolution-convergence check**:
+把同一仿真分别用较粗和较细网格计算，再比较得到的场；若差异足够小，较粗网格可用于批量数据生成以减少时间。
+_Avoid_: Unchecked low-resolution simulation, visual-only comparison
 
 **Simulation time**:
 单个仿真样本在 Meep 中运行的时长，使用 Meep 归一化时间单位，不是物理秒。
@@ -107,6 +159,10 @@ _Avoid_: TM, transverse magnetic mode
 **Steady-state complex field**:
 连续波仿真达到设定提取时间后采样得到的总复数稳态场响应，不减去入射场参考。
 _Avoid_: Scattered field, incident-subtracted field, snapshot, raw time series
+
+**Direct total-field target**:
+十三柱透镜模型直接预测包含固定光纤出射响应在内的完整 Hx、Hy、Ez 复场；不使用无小柱参考场，也不做入射场相减。
+_Avoid_: Scattered-field target, incident-reference subtraction
 
 **Scattered-field prediction target**:
 训练侧把替代模型预测目标从总场改为散射场（导出总场减去按 incident field calibration 标定的入射场先验）；监督损失与通道标准化在散射场上计算，评估指标与物理残差在重构总场（散射 + 标定入射）上计算。HDF5 导出仍是总场（见 Steady-state complex field），此为训练侧决策，不与导出契约冲突（ADR-0015）。

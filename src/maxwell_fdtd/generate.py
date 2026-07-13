@@ -17,10 +17,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def metadata_for_config(config: FDTDConfig, *, case_id: int | None = None) -> dict[str, Any]:
+def metadata_for_config(
+    config: FDTDConfig,
+    *,
+    case_id: int | None = None,
+    geometry_id: int | None = None,
+) -> dict[str, Any]:
     """构造单 case 与 batch writer 共用的 per-case metadata dict。
 
-    schema 级常量保持为标量，由 HDF5 writer 提升为文件级属性；per-case 标量按列式分组（ADR-0003）。``case_id`` 仅 batch 行包含。
+    schema 级常量保持为标量，由 HDF5 writer 提升为文件级属性；per-case 标量按列式分组（ADR-0003）。``case_id`` / ``geometry_id`` 仅 batch 行包含。
     """
     metadata: dict[str, Any] = {
         "wavelength_um": config.source.wavelength_um,
@@ -43,6 +48,8 @@ def metadata_for_config(config: FDTDConfig, *, case_id: int | None = None) -> di
     }
     if case_id is not None:
         metadata["case_id"] = case_id
+    if geometry_id is not None:
+        metadata["geometry_id"] = geometry_id
     return metadata
 
 

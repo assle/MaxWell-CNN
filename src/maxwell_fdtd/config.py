@@ -34,23 +34,49 @@ class SimulationConfig:
 
 @dataclass(frozen=True)
 class LensConfig:
-    lens_type: Literal["symmetric_biconvex"] = field(
-        metadata={"description": _desc("Fixed first-version lens family: symmetric biconvex.", "第一版固定为左右对称双凸透镜。")}
+    lens_type: Literal["symmetric_biconvex", "thirteen_pillar"] = field(
+        default="symmetric_biconvex",
+        metadata={"description": _desc("Lens family: symmetric biconvex (legacy) or thirteen pillar.", "透镜族：对称双凸（legacy）或十三柱。")},
     )
-    aperture_um: float = field(
-        metadata={"description": _desc("Full usable lens aperture along y, not a half aperture.", "透镜沿 y 方向的完整通光口径，不是半口径。")}
+    aperture_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Full usable lens aperture along y, not a half aperture.", "透镜沿 y 方向的完整通光口径，不是半口径。")},
     )
-    center_thickness_um: float = field(
-        metadata={"description": _desc("Maximum lens thickness along x on the lens centerline.", "透镜中心线处沿 x 方向的最大总厚度。")}
+    center_thickness_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Maximum lens thickness along x on the lens centerline.", "透镜中心线处沿 x 方向的最大总厚度。")},
     )
-    radius_of_curvature_um: float = field(
-        metadata={"description": _desc("Shared circle radius for both curved lens surfaces.", "左右两个曲面共同使用的圆弧曲率半径。")}
+    radius_of_curvature_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Shared circle radius for both curved lens surfaces.", "左右两个曲面共同使用的圆弧曲率半径。")},
     )
-    lens_center_x_um: float = field(
-        metadata={"description": _desc("Lens geometric-center x coordinate in the domain-centered coordinate system.", "域中心坐标系中的透镜几何中心 x 坐标。")}
+    lens_center_x_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Lens geometric-center x coordinate in the domain-centered coordinate system.", "域中心坐标系中的透镜几何中心 x 坐标。")},
     )
-    lens_center_y_um: float = field(
-        metadata={"description": _desc("Lens geometric-center y coordinate in the domain-centered coordinate system.", "域中心坐标系中的透镜几何中心 y 坐标。")}
+    lens_center_y_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Lens geometric-center y coordinate in the domain-centered coordinate system.", "域中心坐标系中的透镜几何中心 y 坐标。")},
+    )
+    pillar_min_width_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Width of the central (narrowest) pillar in the thirteen-pillar lens.", "十三柱透镜中中央（最窄）小柱的宽度。")},
+    )
+    pillar_max_width_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Width of the outermost (widest) pillars in the thirteen-pillar lens.", "十三柱透镜中最外侧（最宽）小柱的宽度。")},
+    )
+    pillar_length_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Common length of every pillar along the propagation direction x.", "每根小柱沿主传播方向 x 的相同长度。")},
+    )
+    pillar_pitch_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Center-to-center spacing between adjacent pillars along y.", "相邻小柱中心之间沿 y 方向的相同间距。")},
+    )
+    fiber_end_anchor_x_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Common left x start of all pillars at the fiber end face.", "所有小柱共同的光纤端面左侧起点 x 坐标。")},
     )
 
 
@@ -63,14 +89,17 @@ class MaterialsConfig:
 @dataclass(frozen=True)
 class SourceConfig:
     wavelength_um: float = field(metadata={"description": _desc("Source wavelength in micrometers using the background-medium convention.", "按背景介质约定给定的光源波长，单位微米。")})
-    main_direction: Literal["+x"] = field(metadata={"description": _desc("Fixed first-version main propagation direction.", "第一版固定主传播方向为 +x。")})
+    main_direction: Literal["+x"] = field(default="+x", metadata={"description": _desc("Fixed first-version main propagation direction.", "第一版固定主传播方向为 +x。")})
     incident_angle_deg: float = field(
+        default=0.0,
         metadata={"description": _desc("Angle in degrees relative to +x; positive angles rotate toward +y.", "相对 +x 的入射角，正角度朝 +y 方向逆时针偏转。")}
     )
     amplitude: float = field(
+        default=1.0,
         metadata={"description": _desc("Fixed normalized source amplitude for first-version datasets.", "第一版固定为 1.0 的归一化源振幅。")}
     )
     polarization: Literal["TMz"] = field(
+        default="TMz",
         metadata={"description": _desc("Fixed 2D TMz polarization exporting Hx, Hy, and Ez.", "第一版固定为二维 TMz 极化，导出 Hx、Hy 和 Ez。")}
     )
     source_position_x_um: float | None = field(
@@ -85,6 +114,14 @@ class SourceConfig:
     source_position_y_um: float = field(
         default=0.0,
         metadata={"description": _desc("Source-plane y coordinate, normally centered at 0 um.", "光源平面 y 坐标，通常居中为 0 微米。")},
+    )
+    source_type: Literal["angle_phase_ramp", "fiber_gaussian"] = field(
+        default="angle_phase_ramp",
+        metadata={"description": _desc("Source family: angle phase-ramp plane wave (legacy) or fixed fiber-exit Gaussian.", "光源族：角度相位斜坡平面波（legacy）或固定光纤出射高斯。")},
+    )
+    mfd_um: float | None = field(
+        default=None,
+        metadata={"description": _desc("Mode-field diameter for the fiber_gaussian source amplitude envelope.", "fiber_gaussian 光源振幅包络的模场直径。")},
     )
 
 
@@ -142,7 +179,6 @@ def load_config(path: str | Path) -> FDTDConfig:
 
 def validate_config(config: FDTDConfig) -> None:
     sim = config.simulation
-    lens = config.lens
     mat = config.materials
     source = config.source
     if sim.domain_size_x_um <= 0 or sim.domain_size_y_um <= 0:
@@ -155,19 +191,64 @@ def validate_config(config: FDTDConfig) -> None:
         raise ValueError("pml_thickness_um must leave a positive non-PML physical domain")
     if sim.simulation_time <= 0:
         raise ValueError("simulation_time must be positive Meep time units")
-    if lens.aperture_um <= 0:
+    if mat.epsilon_air <= 0 or mat.epsilon_lens <= mat.epsilon_air:
+        raise ValueError("epsilon_lens must be greater than epsilon_air and both must be positive")
+    if source.wavelength_um <= 0:
+        raise ValueError("wavelength_um must be positive")
+    if source.amplitude != 1.0:
+        raise ValueError("amplitude is fixed to 1.0 in the first version")
+
+    non_pml_x_min = -sim.domain_size_x_um / 2 + sim.pml_thickness_um
+    non_pml_x_max = sim.domain_size_x_um / 2 - sim.pml_thickness_um
+    non_pml_y_min = -sim.domain_size_y_um / 2 + sim.pml_thickness_um
+    non_pml_y_max = sim.domain_size_y_um / 2 - sim.pml_thickness_um
+
+    lens = config.lens
+    if lens.lens_type == "symmetric_biconvex":
+        lens_left = _validate_biconvex_lens(lens, non_pml_x_min, non_pml_x_max, non_pml_y_min, non_pml_y_max)
+    elif lens.lens_type == "thirteen_pillar":
+        lens_left = _validate_thirteen_pillar_lens(lens, non_pml_x_min, non_pml_x_max, non_pml_y_min, non_pml_y_max)
+    else:
+        raise ValueError(f"unsupported lens_type: {lens.lens_type!r}")
+
+    source_x = resolved_source_position_x_um(config)
+    if not (non_pml_x_min < source_x < lens_left):
+        raise ValueError("source_position_x_um must be inside the non-PML domain and left of the lens")
+    if not (non_pml_y_min <= source.source_position_y_um <= non_pml_y_max):
+        raise ValueError("source_position_y_um must stay inside the non-PML domain")
+
+    if source.source_type == "fiber_gaussian":
+        if source.mfd_um is None or source.mfd_um <= 0:
+            raise ValueError("mfd_um must be positive for a fiber_gaussian source")
+        if source.incident_angle_deg != 0.0:
+            raise ValueError("incident_angle_deg must be 0.0 for a fiber_gaussian source")
+    elif source.source_type not in ("angle_phase_ramp",):
+        raise ValueError(f"unsupported source_type: {source.source_type!r}")
+
+    if config.output.field_components != ("Hx", "Hy", "Ez"):
+        raise ValueError("field_components must be exactly [Hx, Hy, Ez]")
+
+
+def _validate_biconvex_lens(
+    lens: LensConfig,
+    non_pml_x_min: float,
+    non_pml_x_max: float,
+    non_pml_y_min: float,
+    non_pml_y_max: float,
+) -> float:
+    if lens.aperture_um is None or lens.aperture_um <= 0:
         raise ValueError("aperture_um must be positive")
-    if lens.center_thickness_um <= 0:
+    if lens.center_thickness_um is None or lens.center_thickness_um <= 0:
         raise ValueError("center_thickness_um must be positive")
+    if lens.radius_of_curvature_um is None:
+        raise ValueError("radius_of_curvature_um must be set for symmetric_biconvex")
+    if lens.lens_center_x_um is None or lens.lens_center_y_um is None:
+        raise ValueError("lens_center_x_um and lens_center_y_um must be set for symmetric_biconvex")
     if lens.radius_of_curvature_um < lens.aperture_um / 2:
         raise ValueError("radius_of_curvature_um must be >= aperture_um / 2")
     sag = lens.radius_of_curvature_um - (lens.radius_of_curvature_um**2 - (lens.aperture_um / 2) ** 2) ** 0.5
     if lens.center_thickness_um < 2 * sag:
         raise ValueError("center_thickness_um must be >= 2 * sag for a valid biconvex lens")
-    non_pml_x_min = -sim.domain_size_x_um / 2 + sim.pml_thickness_um
-    non_pml_x_max = sim.domain_size_x_um / 2 - sim.pml_thickness_um
-    non_pml_y_min = -sim.domain_size_y_um / 2 + sim.pml_thickness_um
-    non_pml_y_max = sim.domain_size_y_um / 2 - sim.pml_thickness_um
     lens_left = lens.lens_center_x_um - lens.center_thickness_um / 2
     lens_right = lens.lens_center_x_um + lens.center_thickness_um / 2
     lens_bottom = lens.lens_center_y_um - lens.aperture_um / 2
@@ -177,19 +258,42 @@ def validate_config(config: FDTDConfig) -> None:
         and non_pml_y_min <= lens_bottom <= lens_top <= non_pml_y_max
     ):
         raise ValueError("the full lens extent must stay inside the non-PML physical domain")
-    if mat.epsilon_air <= 0 or mat.epsilon_lens <= mat.epsilon_air:
-        raise ValueError("epsilon_lens must be greater than epsilon_air and both must be positive")
-    if source.wavelength_um <= 0:
-        raise ValueError("wavelength_um must be positive")
-    if source.amplitude != 1.0:
-        raise ValueError("amplitude is fixed to 1.0 in the first version")
-    source_x = resolved_source_position_x_um(config)
-    if not (non_pml_x_min < source_x < lens_left):
-        raise ValueError("source_position_x_um must be inside the non-PML domain and left of the lens")
-    if not (non_pml_y_min <= source.source_position_y_um <= non_pml_y_max):
-        raise ValueError("source_position_y_um must stay inside the non-PML domain")
-    if config.output.field_components != ("Hx", "Hy", "Ez"):
-        raise ValueError("field_components must be exactly [Hx, Hy, Ez]")
+    return lens_left
+
+
+def _validate_thirteen_pillar_lens(
+    lens: LensConfig,
+    non_pml_x_min: float,
+    non_pml_x_max: float,
+    non_pml_y_min: float,
+    non_pml_y_max: float,
+) -> float:
+    if lens.pillar_min_width_um is None or lens.pillar_min_width_um <= 0:
+        raise ValueError("pillar_min_width_um must be positive")
+    if lens.pillar_max_width_um is None or lens.pillar_max_width_um <= 0:
+        raise ValueError("pillar_max_width_um must be positive")
+    if lens.pillar_length_um is None or lens.pillar_length_um <= 0:
+        raise ValueError("pillar_length_um must be positive")
+    if lens.pillar_pitch_um is None or lens.pillar_pitch_um <= 0:
+        raise ValueError("pillar_pitch_um must be positive")
+    if lens.fiber_end_anchor_x_um is None:
+        raise ValueError("fiber_end_anchor_x_um must be set for thirteen_pillar")
+    if lens.pillar_min_width_um > lens.pillar_max_width_um:
+        raise ValueError("pillar_min_width_um must be <= pillar_max_width_um")
+    if lens.pillar_pitch_um <= lens.pillar_max_width_um:
+        raise ValueError("pillar_pitch_um must be > pillar_max_width_um to keep a positive pillar gap")
+    pillar_left = lens.fiber_end_anchor_x_um
+    pillar_right = lens.fiber_end_anchor_x_um + lens.pillar_length_um
+    # Pillar-array span: 12 pitches + outermost pillar width.
+    half_span = (12 * lens.pillar_pitch_um + lens.pillar_max_width_um) / 2.0
+    pillar_bottom = -half_span
+    pillar_top = half_span
+    if not (
+        non_pml_x_min <= pillar_left <= pillar_right <= non_pml_x_max
+        and non_pml_y_min <= pillar_bottom <= pillar_top <= non_pml_y_max
+    ):
+        raise ValueError("the full thirteen-pillar extent must stay inside the non-PML physical domain")
+    return pillar_left
 
 
 def resolved_source_position_x_um(config: FDTDConfig) -> float:

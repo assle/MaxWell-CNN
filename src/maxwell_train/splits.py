@@ -176,14 +176,89 @@ def build_random_held_out_split(
     )
 
 
+def build_geometry_held_out_split(
+    *,
+    case_ids: np.ndarray,
+    geometry_ids: np.ndarray,
+    test_fraction: float,
+    validation_fraction: float,
+    seed: int,
+) -> DatasetSplit:
+    """按完整 geometry_id 划分 train/validation/test（ADR-0019）。
+
+    把唯一的 geometry_id 集合用带 seed 的置换打乱，前 ``test_fraction`` 比例进
+    test、再 ``validation_fraction`` 比例进 validation、其余进 train。同一
+    geometry_id 不会出现在多个集合。返回的是输入 ``case_ids``（不是位置索引）。
+    """
+    case_ids = np.asarray(case_ids)
+    geometry_ids = np.asarray(geometry_ids)
+
+    if case_ids.shape[0] != geometry_ids.shape[0]:
+        raise ValueError(
+            f"case_ids and geometry_ids must have the same length; "
+            f"got {case_ids.shape[0]} and {geometry_ids.shape[0]}"
+        )
+    if not (0.0 < test_fraction < 1.0):
+        raise ValueError(
+            f"test_fraction must be in (0.0, 1.0); got {test_fraction}"
+        )
+    if not (0.0 <= validation_fraction < 1.0):
+        raise ValueError(
+            f"validation_fraction must be in [0.0, 1.0); got {validation_fraction}"
+        )
+
+    unique_geoms = np.unique(geometry_ids)
+    n_geoms = len(unique_geoms)
+    rng = np.random.default_rng(seed)
+    perm = rng.permutation(n_geoms)
+    shuffled = unique_geoms[perm]
+
+    n_test = int(round(test_fraction * n_geoms))
+    if n_test == 0:
+        n_test = 1
+    if n_test >= n_geoms:
+        n_test = max(1, n_geoms - 1)
+
+    n_val = int(round(validation_fraction * n_geoms))
+    if n_val >= n_geoms - n_test:
+        n_val = max(0, n_geoms - n_test - 1)
+
+    test_geoms = set(shuffled[:n_test].tolist())
+    val_geoms = set(shuffled[n_test : n_test + n_val].tolist())
+    train_geoms = set(shuffled[n_test + n_val :].tolist())
+
+    train_ids = np.sort(case_ids[np.isin(geometry_ids, list(train_geoms))])
+    validation_ids = np.sort(case_ids[np.isin(geometry_ids, list(val_geoms))])
+    test_ids = np.sort(case_ids[np.isin(geometry_ids, list(test_geoms))])
+
+    return DatasetSplit(
+        train=np.asarray(train_ids, dtype=case_ids.dtype),
+        validation=np.asarray(validation_ids, dtype=case_ids.dtype),
+        test=np.asarray(test_ids, dtype=case_ids.dtype),
+    )
+
+
 def build_split(
     *,
     case_ids: np.ndarray,
-    incident_angle_deg: np.ndarray,
+    incident_angle_deg: np.ndarray | None = None,
+    geometry_ids: np.ndarray | None = None,
     split: SplitConfig,
 ) -> DatasetSplit:
     """按 ``split.strategy`` 分派到具体的切分构造器。"""
+    if split.strategy == "geometry_held_out":
+        if geometry_ids is None:
+            raise ValueError("geometry_held_out split requires geometry_ids")
+        return build_geometry_held_out_split(
+            case_ids=case_ids,
+            geometry_ids=geometry_ids,
+            test_fraction=split.test_fraction,
+            validation_fraction=split.validation_fraction,
+            seed=split.seed,
+        )
     if split.strategy == "parameter_held_out":
+        if incident_angle_deg is None:
+            raise ValueError("parameter_held_out split requires incident_angle_deg")
         return build_parameter_held_out_split(
             case_ids=case_ids,
             incident_angle_deg=incident_angle_deg,
@@ -192,6 +267,8 @@ def build_split(
             seed=split.seed,
         )
     if split.strategy == "random_held_out":
+        if incident_angle_deg is None:
+            raise ValueError("random_held_out split requires incident_angle_deg")
         return build_random_held_out_split(
             case_ids=case_ids,
             incident_angle_deg=incident_angle_deg,
@@ -201,5 +278,5 @@ def build_split(
         )
     raise ValueError(
         f"unsupported split strategy {split.strategy!r}; "
-        "supported: ['parameter_held_out', 'random_held_out']"
+        "supported: ['parameter_held_out', 'random_held_out', 'geometry_held_out']"
     )

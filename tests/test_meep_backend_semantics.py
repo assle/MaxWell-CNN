@@ -11,6 +11,12 @@ structure init). The runnable, version-tolerant construction is a plain
 ``epsilon_func`` with ``geometry=[]`` and an air ``default_material``. This test
 pins that contract so batch work cannot silently change it. See ADR-0004 for the
 known material_function/epsilon_func divergence.
+
+Note: the thirteen-pillar lens (ADR-0019) no longer uses this epsilon_func path;
+it is built from native Meep Block geometry objects for speed (see
+docs/reports/2026-07-13-fdtd-sample-generation-speedup.md). This test loads the
+biconvex ``fdtd_lens.yaml`` config, so it still pins the epsilon_func contract
+for the legacy biconvex path.
 """
 from __future__ import annotations
 

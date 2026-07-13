@@ -1,0 +1,39 @@
+# configs/debug/thirteen_pillar_small.yaml
+#
+# 十三柱单 case 快速调试配置：降低 resolution 和 simulation_time 以加速验证。
+# 几何参数、材料和光源与正式配置完全一致。
+simulation:
+  dimension: 2D
+  unit: um
+  domain_size_x_um: 11.55
+  domain_size_y_um: 17.55
+  resolution: 30
+  pml_thickness_um: 0.775
+  simulation_time: 50
+
+lens:
+  lens_type: thirteen_pillar
+  pillar_min_width_um: 0.10
+  pillar_max_width_um: 0.30
+  pillar_length_um: 1.50
+  pillar_pitch_um: 0.80
+  fiber_end_anchor_x_um: -3.0
+
+materials:
+  epsilon_air: 1.0
+  epsilon_lens: 2.4964
+
+source:
+  wavelength_um: 1.55
+  source_type: fiber_gaussian
+  mfd_um: 10.4
+  amplitude: 1.0
+  source_position_x_um: -3.2
+  source_position_y_um: 0.0
+
+monitor:
+  type: full_domain
+
+output:
+  path: data/thirteen_pillar_small.h5
+  field_components: [Hx, Hy, Ez]

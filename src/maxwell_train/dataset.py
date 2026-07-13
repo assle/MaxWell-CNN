@@ -29,6 +29,7 @@ class DatasetRow:
     wavelength_um: float
     incident_angle_deg: float
     params: dict[str, dict[str, Any]]
+    geometry_id: int | None = None
 
 
 # HDF5 文件中按 case 列式存储的参数组（ADR-0003）。
@@ -86,6 +87,9 @@ class HDF5FieldDataset:
         wavelength_um = float(self._h5["wavelength_um"][index])
         incident_angle_deg = float(self._h5["incident_angle_deg"][index])
         case_id = int(self._h5["case_id"][index]) if "case_id" in self._h5 else index
+        geometry_id = (
+            int(self._h5["geometry_id"][index]) if "geometry_id" in self._h5 else None
+        )
 
         params = self._read_params(index)
         return DatasetRow(
@@ -95,6 +99,7 @@ class HDF5FieldDataset:
             wavelength_um=wavelength_um,
             incident_angle_deg=incident_angle_deg,
             params=params,
+            geometry_id=geometry_id,
         )
 
     def case_ids(self) -> np.ndarray:
@@ -106,6 +111,12 @@ class HDF5FieldDataset:
     def incident_angles(self) -> np.ndarray:
         """全部 incident_angle_deg 的一次性 1D 读取。"""
         return np.asarray(self._h5["incident_angle_deg"][:])
+
+    def geometry_ids(self) -> np.ndarray | None:
+        """全部 geometry_id 的一次性 1D 读取；不存在时返回 None。"""
+        if "geometry_id" in self._h5:
+            return np.asarray(self._h5["geometry_id"][:])
+        return None
 
     def wavelengths(self) -> np.ndarray:
         """全部 wavelength_um 的一次性 1D 读取。"""
@@ -127,6 +138,9 @@ class HDF5FieldDataset:
         case_ids_arr = (
             self._h5["case_id"][:] if "case_id" in self._h5 else np.arange(n, dtype=np.int64)
         )
+        geometry_ids_arr = (
+            self._h5["geometry_id"][:] if "geometry_id" in self._h5 else None
+        )
         params_bulk = self._read_all_params_bulk()
 
         rows: list[DatasetRow] = []
@@ -139,6 +153,9 @@ class HDF5FieldDataset:
                     wavelength_um=float(wavelengths[i]),
                     incident_angle_deg=float(angles[i]),
                     params=self._params_row_from_bulk(params_bulk, i),
+                    geometry_id=(
+                        int(geometry_ids_arr[i]) if geometry_ids_arr is not None else None
+                    ),
                 )
             )
         return rows

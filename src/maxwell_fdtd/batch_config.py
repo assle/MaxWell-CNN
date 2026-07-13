@@ -21,6 +21,24 @@ class DatasetConfig:
 
 
 @dataclass(frozen=True)
+class CoverageRange:
+    min: float
+    max: float
+
+
+@dataclass(frozen=True)
+class CoverageSampling:
+    """可复现均匀覆盖采样（ADR-0019）。
+
+    用 Latin-hypercube 风格在每个参数的 [min, max] 范围内均匀选取 ``count`` 个
+    几何变体，而非笛卡尔积。固定 ``seed`` 保证可复现。
+    """
+    count: int
+    seed: int
+    parameters: dict[str, CoverageRange]
+
+
+@dataclass(frozen=True)
 class UniformSweep:
     min: float
     max: float
@@ -52,13 +70,15 @@ class ValueSweep:
 class BatchConfig:
     base_config: str
     dataset: DatasetConfig
-    sweep: dict[str, UniformSweep | RangeSweep | ValueSweep]
+    sweep: dict[str, UniformSweep | RangeSweep | ValueSweep] = field(default_factory=dict)
+    sampling: CoverageSampling | None = None
 
 
 @dataclass(frozen=True)
 class ExpandedCase:
     case_id: int
     overrides: dict[str, float] = field(default_factory=dict)
+    geometry_id: int | None = None
 
 
 def _build_sweep(spec: dict[str, Any]) -> UniformSweep | RangeSweep | ValueSweep:
@@ -76,11 +96,26 @@ def _build_sweep(spec: dict[str, Any]) -> UniformSweep | RangeSweep | ValueSweep
 def load_batch_config(path: str | Path) -> BatchConfig:
     with Path(path).open("r", encoding="utf-8") as handle:
         raw = yaml.safe_load(handle)
-    sweep = {dot_path: _build_sweep(spec) for dot_path, spec in raw["sweep"].items()}
+    sweep = {
+        dot_path: _build_sweep(spec)
+        for dot_path, spec in raw.get("sweep", {}).items()
+    }
+    sampling = None
+    if "sampling" in raw:
+        s = raw["sampling"]
+        sampling = CoverageSampling(
+            count=int(s["count"]),
+            seed=int(s["seed"]),
+            parameters={
+                param: CoverageRange(min=float(r["min"]), max=float(r["max"]))
+                for param, r in s["parameters"].items()
+            },
+        )
     return BatchConfig(
         base_config=raw["base_config"],
         dataset=DatasetConfig(name=raw["dataset"]["name"], output=raw["dataset"]["output"]),
         sweep=sweep,
+        sampling=sampling,
     )
 
 
@@ -103,7 +138,67 @@ def _sweep_values(sweep: UniformSweep | RangeSweep | ValueSweep) -> list[float]:
     return list(sweep.values)
 
 
+def _latin_hypercube_sample(rng: np.random.Generator, n_samples: int, n_dims: int) -> np.ndarray:
+    """Latin-hypercube 采样：每维分成 n_samples 个等宽分层，每分层恰好取一个中点。"""
+    result = np.empty((n_samples, n_dims), dtype=np.float64)
+    for d in range(n_dims):
+        strata = (np.arange(n_samples) + 0.5) / n_samples
+        result[:, d] = strata[rng.permutation(n_samples)]
+    return result
+
+
+def _is_valid_pillar_geometry(overrides: dict[str, float]) -> bool:
+    """检查十三柱几何约束：min_width <= max_width 且 pitch > max_width。"""
+    min_w = overrides.get("lens.pillar_min_width_um")
+    max_w = overrides.get("lens.pillar_max_width_um")
+    pitch = overrides.get("lens.pillar_pitch_um")
+    if min_w is not None and max_w is not None and min_w > max_w:
+        return False
+    if pitch is not None and max_w is not None and pitch <= max_w:
+        return False
+    return True
+
+
+def expand_coverage_cases(batch: BatchConfig) -> list[ExpandedCase]:
+    """用 LHS 风格采样展开 coverage 采样为已校验的 case 列表。"""
+    sampling = batch.sampling
+    if sampling is None:
+        raise ValueError("expand_coverage_cases requires a sampling config")
+    ordered_paths = list(sampling.parameters.keys())
+    lows = np.array([sampling.parameters[p].min for p in ordered_paths], dtype=np.float64)
+    highs = np.array([sampling.parameters[p].max for p in ordered_paths], dtype=np.float64)
+    rng = np.random.default_rng(sampling.seed)
+
+    n = sampling.count
+    ndim = len(ordered_paths)
+    unit = _latin_hypercube_sample(rng, n, ndim)
+    samples = lows + unit * (highs - lows)
+
+    max_retries = 200
+    for i in range(n):
+        overrides = dict(zip(ordered_paths, samples[i].tolist()))
+        retries = 0
+        while not _is_valid_pillar_geometry(overrides) and retries < max_retries:
+            for d in range(ndim):
+                samples[i, d] = rng.uniform(lows[d], highs[d])
+            overrides = dict(zip(ordered_paths, samples[i].tolist()))
+            retries += 1
+        if retries >= max_retries:
+            raise ValueError(
+                f"could not generate valid geometry for case {i} after {max_retries} retries"
+            )
+
+    cases: list[ExpandedCase] = []
+    for i in range(n):
+        overrides = dict(zip(ordered_paths, samples[i].tolist()))
+        cases.append(ExpandedCase(case_id=i, overrides=overrides, geometry_id=i))
+    return cases
+
+
 def expand_batch_cases(batch: BatchConfig) -> list[ExpandedCase]:
+    if batch.sampling is not None:
+        return expand_coverage_cases(batch)
+
     unsupported = set(batch.sweep) - _SUPPORTED_PATHS
     if unsupported:
         raise ValueError(f"unsupported sweep dot path(s): {sorted(unsupported)}")

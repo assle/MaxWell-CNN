@@ -138,7 +138,13 @@ def _train(config: TrainConfig, run: TrainingRun, *, device: torch.device) -> No
     with HDF5FieldDataset(config.dataset.path) as dataset:
         case_ids = dataset.case_ids().astype(np.int64)
         angles = dataset.incident_angles().astype(np.float64)
-        split = build_split(case_ids=case_ids, incident_angle_deg=angles, split=config.split)
+        geometry_ids = dataset.geometry_ids()
+        split = build_split(
+            case_ids=case_ids,
+            incident_angle_deg=angles,
+            geometry_ids=geometry_ids,
+            split=config.split,
+        )
 
         # Bulk-read all cases once (efficient single HDF5 pass) and index by
         # case_id, instead of slow per-slab __getitem__ reads repeated per split.

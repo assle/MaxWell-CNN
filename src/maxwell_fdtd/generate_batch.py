@@ -135,7 +135,7 @@ def _run_case(task: tuple[FDTDConfig, ExpandedCase]) -> SimulationResult:
         case_id=case.case_id,
         epsilon=epsilon,
         fields=fields,
-        metadata=metadata_for_config(config, case_id=case.case_id),
+        metadata=metadata_for_config(config, case_id=case.case_id, geometry_id=case.geometry_id),
     )
 
 
@@ -143,6 +143,15 @@ def _print_dry_run_summary(batch: BatchConfig, cases) -> None:
     print(f"dataset: {batch.dataset.name}")
     print(f"output: {batch.dataset.output}")
     print(f"total_cases: {len(cases)}")
+
+    if batch.sampling is not None:
+        print(f"sampling: coverage count={batch.sampling.count} seed={batch.sampling.seed}")
+        for param, rng in batch.sampling.parameters.items():
+            print(f"  {param}: [{rng.min}, {rng.max}]")
+        print("first_cases:")
+        for case in cases[:5]:
+            print(f"  case_id={case.case_id} geometry_id={case.geometry_id} {case.overrides}")
+        return
 
     aperture = batch.sweep.get("lens.aperture_um")
     if isinstance(aperture, UniformSweep):

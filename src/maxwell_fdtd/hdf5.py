@@ -28,6 +28,8 @@ def write_hdf5_case(
         h5.create_dataset("fields", data=fields[np.newaxis].astype(np.float32), compression="gzip")
         h5.create_dataset("wavelength_um", data=np.asarray([metadata["wavelength_um"]], dtype=np.float32))
         h5.create_dataset("incident_angle_deg", data=np.asarray([metadata["incident_angle_deg"]], dtype=np.float32))
+        if "geometry_id" in metadata and metadata["geometry_id"] is not None:
+            h5.create_dataset("geometry_id", data=np.asarray([metadata["geometry_id"]], dtype=np.int64))
         h5.attrs["field_component_order"] = ",".join(FIELD_COMPONENT_ORDER)
         h5.attrs["coordinate_unit"] = metadata.get("coordinate_unit", "um")
         h5.attrs["backend"] = metadata.get("backend", "meep")
@@ -122,6 +124,9 @@ class HDF5DatasetWriter:
         self._h5["wavelength_um"][row] = metadata["wavelength_um"]
         self._h5["incident_angle_deg"].resize((row + 1,))
         self._h5["incident_angle_deg"][row] = metadata["incident_angle_deg"]
+        if "geometry_id" in self._h5:
+            self._h5["geometry_id"].resize((row + 1,))
+            self._h5["geometry_id"][row] = metadata.get("geometry_id", row)
 
         for group_name in _COLUMNAR_GROUPS:
             params = metadata.get(group_name)
@@ -168,6 +173,10 @@ class HDF5DatasetWriter:
         self._h5.create_dataset(
             "incident_angle_deg", shape=(0,), maxshape=(planned,), dtype=np.float32
         )
+        if "geometry_id" in metadata and metadata["geometry_id"] is not None:
+            self._h5.create_dataset(
+                "geometry_id", shape=(0,), maxshape=(planned,), dtype=np.int64, compression="gzip"
+            )
 
         for group_name in _COLUMNAR_GROUPS:
             params = metadata.get(group_name)

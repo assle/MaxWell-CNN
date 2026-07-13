@@ -57,3 +57,64 @@ def rasterize_epsilon(
     epsilon = np.full(xx.shape, epsilon_air, dtype=np.float32)
     epsilon[biconvex_mask(xx, yy, lens)] = np.float32(epsilon_lens)
     return epsilon
+
+
+# ---------------------------------------------------------------------------
+# Thirteen-pillar lens family (ADR-0019)
+# ---------------------------------------------------------------------------
+
+NUM_PILLARS = 13
+
+
+def pillar_widths(pillar_min_width_um: float, pillar_max_width_um: float) -> np.ndarray:
+    """13 根小柱的对称宽度分布。
+
+    中央（索引 6）最窄，向两侧等步增宽，最外侧两根（索引 0/12）最宽。
+    每步增量 = (max - min) / 6。
+    """
+    step = (pillar_max_width_um - pillar_min_width_um) / 6.0
+    offsets = np.abs(np.arange(NUM_PILLARS) - 6.0)
+    return (pillar_min_width_um + offsets * step).astype(np.float64)
+
+
+def pillar_centers_y(pillar_pitch_um: float) -> np.ndarray:
+    """13 根小柱沿 y 方向的中心坐标，关于 y=0 对称。"""
+    return (np.arange(NUM_PILLARS) - 6.0) * pillar_pitch_um
+
+
+def thirteen_pillar_mask(x_um: np.ndarray, y_um: np.ndarray, lens: LensConfig) -> np.ndarray:
+    """十三柱透镜的布尔掩膜。
+
+    所有柱子从 ``fiber_end_anchor_x_um`` 起、向 +x 延伸 ``pillar_length_um``；
+    中心柱最窄、两侧等步变宽。掩膜在柱内为 True，空气区域为 False。
+    """
+    widths = pillar_widths(lens.pillar_min_width_um, lens.pillar_max_width_um)
+    centers = pillar_centers_y(lens.pillar_pitch_um)
+
+    in_x = (x_um >= lens.fiber_end_anchor_x_um) & (
+        x_um <= lens.fiber_end_anchor_x_um + lens.pillar_length_um
+    )
+    mask = np.zeros_like(x_um, dtype=bool)
+    for width, cy in zip(widths, centers):
+        half_w = width / 2.0
+        in_y = np.abs(y_um - cy) <= half_w
+        mask |= in_x & in_y
+    return mask
+
+
+def rasterize_epsilon(
+    *,
+    domain_size_x_um: float,
+    domain_size_y_um: float,
+    resolution: int,
+    lens: LensConfig,
+    epsilon_air: float,
+    epsilon_lens: float,
+) -> np.ndarray:
+    xx, yy = coordinate_grid(domain_size_x_um, domain_size_y_um, resolution)
+    epsilon = np.full(xx.shape, epsilon_air, dtype=np.float32)
+    if lens.lens_type == "thirteen_pillar":
+        epsilon[thirteen_pillar_mask(xx, yy, lens)] = np.float32(epsilon_lens)
+    else:
+        epsilon[biconvex_mask(xx, yy, lens)] = np.float32(epsilon_lens)
+    return epsilon

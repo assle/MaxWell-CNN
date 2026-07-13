@@ -33,7 +33,7 @@ SUPPORTED_INPUT_CHANNELS = {
 SUPPORTED_MODEL_NAMES = {"unet"}
 
 # 第一版切分策略词汇表。
-SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out", "random_held_out"}
+SUPPORTED_SPLIT_STRATEGIES = {"parameter_held_out", "random_held_out", "geometry_held_out"}
 
 # 物理损失词汇表。缺失的 legacy 配置按 lambda_physics 推断：
 # 0 -> none，非零 -> full_domain_curl。
@@ -343,6 +343,13 @@ def validate_train_config(config: TrainConfig) -> None:
             raise ValueError(
                 "split.test_fraction must be in (0.0, 1.0) for "
                 f"random_held_out; got {config.split.test_fraction}"
+            )
+
+    if config.split.strategy == "geometry_held_out":
+        if not (0.0 < config.split.test_fraction < 1.0):
+            raise ValueError(
+                "split.test_fraction must be in (0.0, 1.0) for "
+                f"geometry_held_out; got {config.split.test_fraction}"
             )
 
     if config.model.in_channels != len(config.inputs.channels):

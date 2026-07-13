@@ -1,0 +1,51 @@
+# configs/train_unet_direct_total_thirteen_pillar.yaml
+#
+# 十三柱透镜直接总场训练配置（ADR-0019）。
+# 输入仅为 epsilon/material map（固定波长、固定光源不作为变化输入）；
+# 不包含 angle、sin/cos angle，也不包含入射平面场先验。
+# 输出为 6 通道直接总场（Hx/Hy/Ez 实部+虚部）。
+# 按完整 geometry_id 划分：80 train / 10 validation / 10 test。
+# 这是 100 例试验数据集的流水线验证配置，不是最终模型训练声明。
+dataset:
+  path: data/thirteen_pillar_100.h5
+
+split:
+  strategy: geometry_held_out
+  test_fraction: 0.1
+  validation_fraction: 0.1
+  seed: 42
+
+inputs:
+  channels: [epsilon]
+
+model:
+  name: unet
+  in_channels: 1
+  out_channels: 6
+  base_channels: 32
+  depth: 4
+
+training:
+  batch_size: 8
+  learning_rate: 0.001
+  epochs: 100
+  seed: 42
+  lr_schedule: cosine
+  lr_schedule_min_lr: 0.00001
+
+loss:
+  lambda_data: 1.0
+  lambda_physics: 0.0
+  physics_loss: none
+
+metrics:
+  masked_physics_residual:
+    enabled: false
+
+outputs:
+  run_root: runs
+  run_label: direct_total_thirteen_pillar
+  plot: true
+  dataset_hash: true
+
+prediction_target: total

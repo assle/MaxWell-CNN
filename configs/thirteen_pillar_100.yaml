@@ -1,0 +1,29 @@
+# configs/thirteen_pillar_100.yaml
+#
+# 十三柱透镜 100 例试验数据集的批量配置（ADR-0019）。
+# 用 seed=42 的 Latin-hypercube 风格均匀覆盖采样，在四个几何参数的
+# 参考值 80%–120% 范围内生成 100 个完整几何变体；不做笛卡尔积。
+# 每个样本记录 geometry_id 和实际几何参数到 HDF5 元数据。
+# 这是验证流水线的 100 例试验集，不声称足以完成最终模型训练。
+base_config: configs/thirteen_pillar_lens.yaml
+
+dataset:
+  name: thirteen_pillar_100
+  output: data/thirteen_pillar_100.h5
+
+sampling:
+  count: 100
+  seed: 42
+  parameters:
+    lens.pillar_min_width_um:
+      min: 0.08
+      max: 0.12
+    lens.pillar_max_width_um:
+      min: 0.24
+      max: 0.36
+    lens.pillar_length_um:
+      min: 1.2
+      max: 1.8
+    lens.pillar_pitch_um:
+      min: 0.64
+      max: 0.96
